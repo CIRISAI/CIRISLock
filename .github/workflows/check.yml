@@ -1,0 +1,39 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  reference:
+    name: Reference (one file, standard library only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and run the reference's tests
+        run: rustc --edition 2021 -O --test cirislock.rs -o cirislock_tests && ./cirislock_tests
+      - name: No dependency and no hash
+        run: |
+          ! grep -nE '^\s*(use|extern crate) ' cirislock.rs | grep -v 'use super::\*'
+          ! grep -niE 'sha[0-9]|blake|hmac|aes|chacha' cirislock.rs
+  lean:
+    name: A part alone says nothing (Lean)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          build: true
+          auto-config: false
+          use-github-cache: true
+          use-mathlib-cache: true
+      - name: No admitted gap
+        run: "! grep -n 'sorry' lean/Lock.lean | grep -v 'no `sorry`'"

@@ -30,6 +30,25 @@ break can be found.*
 *The reference is `cirislock.rs`: one file, the standard library only, 19 tests. It is a statement
 of the design that can be run. It is not hardened software and guards nothing yet.*
 
+## What it is for
+
+Private, secure and safe coordination between people, with nobody in the middle, free and open
+source, and **with no quantum component**. Everything here is ordinary arithmetic on ordinary
+devices and ordinary networks. Schemes with the same guarantee have mostly been built around
+quantum links or key material shipped on hardware; this one is meant for a network of people's
+own devices.
+
+It is one of three parts, each stated as one function and each published with its limits:
+
+- the **kernel** decides what a group's statements mean: who is in a room, what counts, what is
+  settled ([CIRISKernel](https://github.com/CIRISAI/CIRISKernel));
+- the **record** carries those statements between devices (the CIRIS evidence graph, CEG);
+- the **lock**, this repository, is meant to keep what travels between two devices secret and
+  proves which of the two sent it.
+
+The lock is not yet joined to the other two. What joining needs from the network is listed under
+"What must be true, and what the lock cannot check".
+
 ## The picture
 
 Tear a banknote in two. Either half alone is worth nothing and tells you nothing about the other.

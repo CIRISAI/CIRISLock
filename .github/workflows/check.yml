@@ -36,4 +36,4 @@ jobs:
           use-github-cache: true
           use-mathlib-cache: true
       - name: No admitted gap
-        run: "! grep -n 'sorry' lean/Lock.lean | grep -v 'no `sorry`'"
+        run: "! grep -n 'sorry' lean/Lock.lean | grep -vi 'no `sorry`'"

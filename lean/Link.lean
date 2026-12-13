@@ -24,7 +24,8 @@ ROUNDS are the second half of this file. The model covers any number of rounds, 
 another. One end may mix a round's value in while the other has not. A new round is taken only by
 an end that has finished a confirmed session since it last mixed one in. The same theorem is
 proved of that model (`never_parted_with_rounds`), with the rule for dropping a round
-(`drop_is_safe`) and the rule for taking one (`settled_means_followed`).
+(`drop_is_safe`), the rule for taking one (`settled_means_followed`), and that two ends which
+both confirmed one session hold one value (`confirmed_agree_with_rounds`).
 
 WHAT IS NOT MODELLED.
   - The hash itself. "One key" is proved as "one value"; one key also needs one exchange output
@@ -33,8 +34,11 @@ WHAT IS NOT MODELLED.
     older state is ever loaded.
   - A round taken while another is still held. The reference refuses it, and the model's `hold`
     step requires that none is held.
-  - Two ends that hold different values for one round (their proofs never match, which is the
-    hash's work), and a first round as such: its value is a chain's start like any other.
+  - Which round an end holds. A round has no name in the model: whenever both ends hold a
+    round, its confirmation may confirm. In the reference two ends that hold different values
+    never confirm one, which is the hash's work. So the model has every history the reference
+    has, and more.
+  - A first round as such: its value is a chain's start like any other.
   - The limit on bad proofs in one attempt, which acts as a loss.
   - The reference never saves the flag that lets a round be dropped; here it is kept.
 -/
@@ -797,5 +801,37 @@ example : ∃ A B : REnd, RReach A B ∧ A.pos.chain.length = 2 ∧ B.pos.chain.
   have h7 := RReach.round true true (RReach.holdB (RReach.holdA h4 rfl rfl) rfl rfl) rfl rfl
     (RRun.toA_later (RRun.toB_later (RRun.toA_first RRun.start)))
   exact ⟨_, _, h7, rfl, rfl⟩
+
+/-- A history in which one end mixes a round alone, the other follows by its next session, and
+then the other mixes the next round alone. -/
+example : ∃ A B : REnd, RReach A B ∧ A.pos.chain.length = 2 ∧ B.pos.chain.length = 2 := by
+  have h1 := RReach.holdB (RReach.holdA (RReach.traded 0) rfl rfl) rfl rfl
+  -- round 1: only A sees B's proof, so only A mixes
+  have h2 := RReach.round true true h1 rfl rfl (RRun.toA_first RRun.start)
+  -- a session: B sees A's opening proof (on the new chain) and crosses; A sees nothing
+  have h3 := RReach.session true true h2 (RRun.toB_first RRun.start)
+  -- a clean session settles A
+  have h4 := RReach.session true true h3 (RRun.toA_later (RRun.toB_later (RRun.toA_first RRun.start)))
+  -- round 2: only B mixes
+  have h5 := RReach.round true true (RReach.holdB (RReach.holdA h4 rfl rfl) rfl rfl) rfl rfl
+    (RRun.toB_first RRun.start)
+  have h6 := RReach.session true true h5 (RRun.toA_first RRun.start)
+  exact ⟨_, _, h6, rfl, rfl⟩
+
+/-- **With rounds too, two ends that both confirmed one session hold one value**, so one session
+key, after any history. -/
+theorem confirmed_agree_with_rounds {A B A' B' : REnd} (h : RReach A B) (r : RRun true A B A' B')
+    (ha : A'.ok = true) (hb : B'.ok = true) : A'.pos = B'.pos := by
+  rcases J_of_reach h with ⟨h1, h2⟩ | ⟨h1, h2, h3, h4, h5, h6⟩ | ⟨h1, h2, h3, h4, h5, h6⟩
+  · obtain ⟨a1, _, _, _, b1, _, _, _, run⟩ := run_of_rrun h1 r
+    exact pos_eq (by rw [a1, b1, h1]) (confirmed_agree h2 run ha hb)
+  · obtain ⟨p1, _, _, p4⟩ := session_one_mixed h1 h2 h3 h5 h6 r
+    rcases p4 with ⟨_, _, _, q4, _⟩ | ⟨q1, _, _⟩
+    · rw [hb] at q4; cases q4
+    · rw [p1, q1]
+  · obtain ⟨p1, _, _, p4⟩ := session_one_mixed h1 h2 h3 h5 h6 (rrun_symm r)
+    rcases p4 with ⟨_, _, _, q4, _⟩ | ⟨q1, _, _⟩
+    · rw [ha] at q4; cases q4
+    · rw [p1, q1]
 
 end Link

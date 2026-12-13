@@ -1,4 +1,4 @@
-//! CIRISLink, reference, version 3. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 4. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
@@ -8,7 +8,13 @@
 //! less than the derivation used. Version 3 answers those: an attempt is opened only on a state
 //! that `save` has handed out; no new round is taken until a session has confirmed after the
 //! last; what the exchange gave is the whole message of the call it enters; and a round's value
-//! is bound to the whole road report. Every attack the reference CAN refuse is a test below.
+//! is bound to the whole road report. A third blind read found no break and two faults, both
+//! of liveness: a network that replayed proofs from earlier attempts closed an attempt the page
+//! said it could not; and a stored state carried no check, so damage looked like a copy.
+//! Version 4 answers those and what else that read found: a stored state ends with a check
+//! against accidents; a round's joiner makes the context itself, from the report it is given,
+//! and says whether the round is a first or a later one.
+//! Every attack the reference CAN refuse is a test below.
 //!
 //! `cirislock.rs` rests on no hard problem. THIS FILE DOES. Everything it derives rests on
 //! HMAC-SHA256 and on nothing else, under two assumptions.
@@ -47,10 +53,13 @@
 //!   session key  = H(prk, 10)
 //!   proof        = H(prk, 11 || role)
 //!   a round's value = H(H(C, joined), 07 || context)   C: thirty-two bytes of 06
+//!   a state's check = first 8 bytes of H(S, state)     S: thirty-two bytes of 08
 //! Under `v`, `mid` and `prk` every message begins with a different byte. Under `kx` and under
 //! `C` there is one message, and it is the secret input alone. No output of one line is the key
-//! of another unless it was derived to be. Everything an attacker may choose (the transcript,
-//! the context) enters under a key it does not hold.
+//! of another unless it was derived to be. The transcript and the context, which an attacker
+//! may choose, enter under keys that an attacker without the secret does not hold. What an
+//! attacker on one road chooses is a change to a share: that enters as a change to the message
+//! under `C`, which everyone holds, and is what the related-inputs assumption is for.
 //!
 //! WHAT THE CALLER MUST DO, and this file cannot check:
 //!   - `x` is the output of an exchange the two devices ran for this attempt, uniform to
@@ -78,7 +87,8 @@
 //!     it over;
 //!   - an end that is `proven()` holds no session with that device that did not confirm here.
 //!
-//! WHAT THE REFERENCE DOES NOT DO. It wipes the buffers it allocates, and a saved state it
+//! WHAT THE REFERENCE DOES NOT DO. It wipes every buffer of its own that held secret material
+//! (not the transcript or the context, which are not secret), and a saved state it
 //! hands out is the caller's to wipe. It does not wipe the copies a compiler leaves on the
 //! stack, and it is not constant-time beyond its comparisons.
 //!
@@ -176,12 +186,17 @@ const KIND_ROUND: u8 = 1;
 /// (lean/Link.lean, and tested exhaustively below). The rest is margin and licenses nothing.
 pub const SEARCH: usize = 4;
 /// Different proofs an attempt will refuse before it closes. Each costs 20 trial values. A
-/// proof it has already refused is refused again at no cost and is not counted, so a network
-/// that repeats an honest proof closes nothing: in one attempt an honest far end makes at most
-/// one proof that does not match.
+/// proof it has already refused, and its own proof sent back to it, are refused at no cost and
+/// are not counted, so a network that repeats THIS attempt's frames closes nothing: in one
+/// attempt an honest far end makes at most one proof that does not match. Proofs replayed from
+/// earlier attempts are different proofs and are counted like any other.
 pub const MAX_TRIES: u8 = 4;
 /// Bytes of a saved state.
-pub const STATE: usize = 68;
+pub const STATE: usize = 76;
+/// Bytes of a saved state before its check.
+const STATE_BODY: usize = 68;
+/// The key of a stored state's check: public, and used for nothing else.
+const K_STATE: [u8; 32] = [8u8; 32];
 /// Fewest bytes an exchange may give.
 pub const MIN_X: usize = 32;
 
@@ -223,6 +238,8 @@ pub enum Refusal {
     Closed,
     /// the bytes do not have the shape asked for
     Malformed,
+    /// a stored state whose check fails: storage damaged it
+    Damaged,
     /// there is no round held
     NoRound,
     /// a round is already held; it is mixed or dropped before another is taken
@@ -233,9 +250,10 @@ pub enum Refusal {
     /// the state has changed since it was last handed out by `save`; save it, store it, then open
     Unsaved,
     /// a round was mixed in and no session has confirmed since: the far end may not have
-    /// followed yet, and no new round is taken until one has
+    /// followed yet, and no new round is taken until one has. This is the guard the proof of
+    /// the round rule is made under (lean/Link.lean, `settled_means_followed`).
     Unsettled,
-    /// two different shares for one place
+    /// two different shares for one place, or a joiner whose value was already taken
     Conflict,
     /// a share that arrived by one road and names another road's place
     WrongRoad,
@@ -353,18 +371,28 @@ impl Secret {
     /// The whole durable state, `STATE` bytes. It IS the secret: keep it as the secret is kept,
     /// never in a backup, and wipe this copy once it is stored. `open` and `open_round` refuse a
     /// state that has changed since `save` last handed it out. Storing what `save` returns,
-    /// durably, before anything made under the new state is sent, is the caller's.
+    /// durably, before anything made under the new state is sent, is the caller's. Its last 8
+    /// bytes are a check against ACCIDENTS: storage that damaged the state. The check's key is
+    /// public, so it is no defence against anyone who can write the store.
     pub fn save(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(STATE);
-        out.extend_from_slice(&[3u8, self.proven as u8, self.round.is_some() as u8, self.settled as u8]);
+        out.extend_from_slice(&[4u8, self.proven as u8, self.round.is_some() as u8, self.settled as u8]);
         out.extend_from_slice(&self.value);
         let mut r = self.round.unwrap_or([0u8; 32]);
         out.extend_from_slice(&r); wipe(&mut r);
+        let mut c = hmac(&K_STATE, &out);
+        out.extend_from_slice(&c[..STATE - STATE_BODY]); wipe(&mut c);
         self.saved.set(true);
         out
     }
     pub fn load(b: &[u8]) -> Result<Secret, Refusal> {
-        if b.len() != STATE || b[0] != 3 || b[1] > 1 || b[2] > 1 || b[3] > 1 { return Err(Refusal::Malformed); }
+        if b.len() != STATE { return Err(Refusal::Malformed); }
+        let mut c = hmac(&K_STATE, &b[..STATE_BODY]);
+        // the check guards against accidents only: this comparison need hide nothing
+        let good = c[..STATE - STATE_BODY] == b[STATE_BODY..]; wipe(&mut c);
+        if !good { return Err(Refusal::Damaged); }
+        // a round is held only by an end that is settled: every step that unsettles drops it
+        if b[0] != 4 || b[1] > 1 || b[2] > 1 || b[3] > 1 || (b[2] == 1 && b[3] == 0) { return Err(Refusal::Malformed); }
         let mut value = [0u8; 32]; value.copy_from_slice(&b[4..36]);
         let mut r = [0u8; 32]; r.copy_from_slice(&b[36..68]);
         // an all-zero value is a wiped one, not a secret; a round is held exactly when flagged
@@ -381,7 +409,7 @@ impl Attempt<'_> {
 
     /// Look at the far end's proof. It is tried under this end's own value, then under the
     /// `SEARCH` values that follow it, then under the values the far end would hold had it mixed
-    /// the held round and stepped, up to `SEARCH` moves in all. Every candidate is computed and
+    /// the held round and stepped: the mix, and up to `SEARCH` steps before and after it together. Every candidate is computed and
     /// compared whether or not a round is held and whether or not an earlier one matched.
     ///
     /// `Ok(None)`: the far end holds this end's value. The attempt is confirmed.
@@ -395,8 +423,10 @@ impl Attempt<'_> {
         if self.confirmed { return Ok(None); }
         if self.tries >= MAX_TRIES { return Err(Refusal::Closed); }
         // Nothing this attempt holds changes until a proof matches, so a proof it refused once
-        // it refuses again. Proofs are public; this comparison hides nothing.
+        // it refuses again. Its own proof sent back to it matches nothing either, and is not
+        // counted. Proofs are public; these comparisons hide nothing.
         if self.refused[..self.tries as usize].iter().any(|r| r == theirs) { return Err(Refusal::Unconfirmed); }
+        if proof_of(&self.prk, self.role) == *theirs { return Err(Refusal::Unconfirmed); }
         let want = self.role.other();
         let own = same(&proof_of(&self.prk, want), theirs);
         // (value, prk, came by mixing the held round)
@@ -408,8 +438,8 @@ impl Attempt<'_> {
             if same(&proof_of(&p, want), theirs) && hit.is_none() { hit = Some((v, p, false)); }
         }
         // The far end mixed the round at this end's value or a later one, and may have stepped
-        // since. With no round held, or in a round's own confirmation, the same work is done
-        // against a round of zeros and nothing it finds counts.
+        // since. With no round held the same work is done against a round of zeros, and in a
+        // round's own confirmation against the held round; in both, nothing it finds counts.
         let held = self.s.round.is_some() && self.kind == KIND_SESSION;
         let mut r = self.s.round.unwrap_or([0u8; 32]);
         let mut base = self.s.value;
@@ -485,37 +515,60 @@ pub fn round_split(round_id: u64, joined: &[u8; 32], random: &[Vec<u8>]) -> Resu
 /// fill one place and no other. A second, different share for a road voids the round whichever
 /// came first. A share that was altered on its road is NOT seen here: the two ends then hold
 /// different values, and the confirmation fails.
-pub struct RoundJoin { j: lock::Joiner }
+pub struct RoundJoin { j: lock::Joiner, round_id: u64, roads: u16 }
 impl RoundJoin {
     pub fn new(round_id: u64, roads: u16) -> Result<Self, Refusal> {
-        lock::Joiner::new(round_id, roads, ROUND).map(|j| RoundJoin { j }).map_err(|_| Refusal::Malformed)
+        lock::Joiner::new(round_id, roads, ROUND).map(|j| RoundJoin { j, round_id, roads }).map_err(|_| Refusal::Malformed)
     }
+    /// A share, and the road it arrived by. Place `i` is road `i` of the report, in the
+    /// report's order.
     pub fn add(&mut self, road: u16, s: &lock::Share) -> Result<(), Refusal> {
         if s.index != road { return Err(Refusal::WrongRoad); }
         self.j.add(s).map_err(|e| if e == lock::Refusal::Conflict { Refusal::Conflict } else { Refusal::Malformed })
     }
-    /// The round's value (`round_value`) for this context, once every road has given its share.
-    pub fn take(&mut self, context: &[u8]) -> Result<[u8; 32], Refusal> {
+    /// The round's value, once every road has given its share. The context is made here, from
+    /// this joiner's round and the report: a report with another number of roads is refused.
+    fn value(&mut self, later: bool, from: &[u8], to: &[u8], roads: &[Road]) -> Result<[u8; 32], Refusal> {
+        if roads.len() != self.roads as usize { return Err(Refusal::Malformed); }
+        let context = round_context(self.round_id, later, from, to, roads);
         let mut v = self.j.take().map_err(|e| match e { lock::Refusal::Conflict => Refusal::Conflict, _ => Refusal::NotReady })?;
         let mut joined = [0u8; 32]; joined.copy_from_slice(&v); wipe(&mut v);
-        let out = round_value(&joined, context); wipe(&mut joined); Ok(out)
+        let out = round_value(&joined, &context); wipe(&mut joined); Ok(out)
+    }
+    /// A FIRST round: the secret it makes (`Secret::from_round`).
+    pub fn take_first(&mut self, from: &[u8], to: &[u8], roads: &[Road]) -> Result<Secret, Refusal> {
+        let v = self.value(false, from, to, roads)?;
+        Secret::from_round(v)
+    }
+    /// A LATER round: its value is held in `secret` (`Secret::hold_round`). Nothing is taken
+    /// from the joiner if the secret would refuse it.
+    pub fn take_later(&mut self, secret: &mut Secret, from: &[u8], to: &[u8], roads: &[Road]) -> Result<(), Refusal> {
+        if secret.round.is_some() { return Err(Refusal::RoundHeld); }
+        if !secret.settled { return Err(Refusal::Unsettled); }
+        let v = self.value(true, from, to, roads)?;
+        secret.hold_round(v)
     }
 }
 
-/// What a round's value is bound to: the round's name, the two devices, and the whole report:
-/// every relay of every road, and what it says of every hop. Two ends that were shown reports
-/// that differ in anything hold different values. `from` is the device that split the round
-/// and `to` the device it was split for; both ends pass them in that order.
-pub fn round_context(round_id: u64, from: &[u8], to: &[u8], roads: &[Road]) -> Vec<u8> {
-    let mut t = b"ciris-link/3/round".to_vec();
+/// What a round's value is bound to: the round's name, whether it is a first round or a later
+/// one, the two devices, and the whole report: every relay of every road in the report's order,
+/// and what it says of every hop. Two ends that were shown reports that differ in anything hold
+/// different values. `from` is the device that split the round and `to` the device it was
+/// split for; both ends pass them in that order. The device that split the round makes its own
+/// value with this and `round_value`, and hands it to `Secret::from_round` if `later` is false
+/// and to `Secret::hold_round` if it is true. Every length is written in 8 bytes, so no two
+/// reports are written alike.
+pub fn round_context(round_id: u64, later: bool, from: &[u8], to: &[u8], roads: &[Road]) -> Vec<u8> {
+    let mut t = b"ciris-link/4/round".to_vec();
     t.extend_from_slice(&round_id.to_be_bytes());
-    for part in [from, to] { t.extend_from_slice(&(part.len() as u32).to_be_bytes()); t.extend_from_slice(part); }
-    t.extend_from_slice(&(roads.len() as u32).to_be_bytes());
+    t.push(later as u8);
+    for part in [from, to] { t.extend_from_slice(&(part.len() as u64).to_be_bytes()); t.extend_from_slice(part); }
+    t.extend_from_slice(&(roads.len() as u64).to_be_bytes());
     for road in roads {
-        t.extend_from_slice(&(road.relays.len() as u32).to_be_bytes());
+        t.extend_from_slice(&(road.relays.len() as u64).to_be_bytes());
         for r in &road.relays { t.extend_from_slice(&r.device.to_be_bytes()); t.extend_from_slice(&r.owner.to_be_bytes()); }
         for flags in [&road.met, &road.shaped] {
-            t.extend_from_slice(&(flags.len() as u32).to_be_bytes());
+            t.extend_from_slice(&(flags.len() as u64).to_be_bytes());
             t.extend(flags.iter().map(|f| *f as u8));
         }
     }
@@ -689,11 +742,30 @@ mod tests {
         let (ka, kb) = (aa.finish().unwrap(), ab.finish().unwrap());
         assert!(ka.is_some() && ka == kb);
         // different bad proofs are still counted, repeats among them or not
-        store(&a);
+        store(&a); store(&b);
         let (mut aa, _) = a.open(Role::Initiator, X, b"t3").unwrap();
         for i in 0..MAX_TRIES - 1 { for _ in 0..3 { assert_eq!(aa.accept(&bytes(100 + i)), Err(Refusal::Unconfirmed)); } }
         assert_eq!(aa.accept(&bytes(200)), Err(Refusal::Unconfirmed));
         assert_eq!(aa.accept(&bytes(100)), Err(Refusal::Closed));
+        drop(aa);
+        // an end's own proof sent back to it is not counted either
+        let (mut aa, mine) = a.open(Role::Initiator, X, b"t4").unwrap();
+        for _ in 0..50 { assert_eq!(aa.accept(&mine), Err(Refusal::Unconfirmed)); }
+        let (_, pb) = b.open(Role::Responder, X, b"t4").unwrap();
+        assert_eq!(aa.accept(&pb), Ok(None));
+        drop(aa);
+        // What IS counted, and the page says so: the far end's honest proofs from EARLIER
+        // attempts are different proofs. A network that kept four of them closes an attempt
+        // with them, and the proof that matches then finds it closed. No secret moves.
+        let old: Vec<[u8; 32]> = (0..MAX_TRIES).map(|i| b.open(Role::Responder, X, &[b'o', i]).unwrap().1).collect();
+        let va = a.value;
+        let (mut aa, _) = a.open(Role::Initiator, X, b"t5").unwrap();
+        for p in &old { assert_eq!(aa.accept(p), Err(Refusal::Unconfirmed)); }
+        let (_, pb) = b.open(Role::Responder, X, b"t5").unwrap();
+        assert_eq!(aa.accept(&pb), Err(Refusal::Closed));
+        drop(aa);
+        assert_eq!(a.value, va);
+        assert!(run(&mut a, &mut b, false, X, b"t6", NONE).0.is_some());
     }
 
     #[test]
@@ -930,46 +1002,64 @@ mod tests {
         let joined = bytes(40);
         let shares = round_split(7, &joined, &[bytes(41).to_vec(), bytes(42).to_vec()]).unwrap();
         assert_eq!(shares.len(), 3);
-        let ctx = round_context(7, b"A", b"B", &three_roads());
-        let join = |altered: bool, ctx: &[u8]| {
+        let ctx = round_context(7, false, b"A", b"B", &three_roads());
+        // the far end's joiner: its shares, the names it was given and the report it was shown
+        let join = |altered: bool, from: &[u8], to: &[u8], roads: &[Road]| {
             let mut j = RoundJoin::new(7, 3).unwrap();
-            assert_eq!(j.take(ctx).err(), Some(Refusal::NotReady));
+            assert_eq!(j.take_first(from, to, roads).err(), Some(Refusal::NotReady));
             for (i, s) in shares.iter().enumerate().rev() {
                 let mut s = s.clone();
                 if altered && i == 1 { s.bytes[0] ^= 1; }
                 j.add(i as u16, &s).unwrap(); j.add(i as u16, &s).unwrap();
             }
-            j.take(ctx).unwrap()
+            j.take_first(from, to, roads).unwrap()
         };
         // all three shares as sent: the first session confirms, with an exchange in it
-        let (mut a, mut b) = (Secret::from_round(round_value(&joined, &ctx)).unwrap(), Secret::from_round(join(false, &ctx)).unwrap());
+        let (mut a, mut b) = (Secret::from_round(round_value(&joined, &ctx)).unwrap(), join(false, b"A", b"B", &three_roads()));
         assert!(!a.proven());
         let (ka, kb) = run(&mut a, &mut b, false, X, b"t", NONE);
         assert!(matches!(ka, Some(Some(_))) && ka == kb && a.proven() && b.proven());
         // one share altered on its road: the ends hold different values and nothing confirms
-        let (mut a, mut b) = (Secret::from_round(round_value(&joined, &ctx)).unwrap(), Secret::from_round(join(true, &ctx)).unwrap());
+        let (mut a, mut b) = (Secret::from_round(round_value(&joined, &ctx)).unwrap(), join(true, b"A", b"B", &three_roads()));
         let (ka, kb) = run(&mut a, &mut b, false, X, b"t", NONE);
         assert!(ka.is_none() && kb.is_none() && !a.proven() && !b.proven());
         // the far end was shown another report, or another name: nothing confirms
         let mut other = three_roads(); other[2].relays[0].owner = 31;
-        for ctx_b in [round_context(7, b"A", b"B", &other), round_context(7, b"A", b"C", &three_roads()), round_context(8, b"A", b"B", &three_roads())] {
-            let (mut a, mut b) = (Secret::from_round(round_value(&joined, &ctx)).unwrap(), Secret::from_round(join(false, &ctx_b)).unwrap());
+        for (to_b, roads_b) in [(&b"B"[..], other), (&b"C"[..], three_roads())] {
+            let (mut a, mut b) = (Secret::from_round(round_value(&joined, &ctx)).unwrap(), join(false, b"A", to_b, &roads_b));
             let (ka, kb) = run(&mut a, &mut b, false, X, b"t", NONE);
             assert!(ka.is_none() && kb.is_none());
         }
         // a report that differs in anything gives another value: one hop not met, one not shaped,
-        // the two devices in the other order
+        // the two devices in the other order, another round, a later round and not a first
         let mut unmet = three_roads(); unmet[0].met[1] = false;
         let mut unshaped = three_roads(); unshaped[1].shaped[0] = false;
-        for ctx_b in [round_context(7, b"A", b"B", &unmet), round_context(7, b"A", b"B", &unshaped), round_context(7, b"B", b"A", &three_roads())] {
+        for ctx_b in [round_context(7, false, b"A", b"B", &unmet), round_context(7, false, b"A", b"B", &unshaped), round_context(7, false, b"B", b"A", &three_roads()),
+                      round_context(8, false, b"A", b"B", &three_roads()), round_context(7, true, b"A", b"B", &three_roads())] {
             assert_ne!(round_value(&joined, &ctx), round_value(&joined, &ctx_b));
         }
+        // the joiner makes the context from its own round and the report it is given: a joiner
+        // for another round takes none of these shares, and a report with another number of
+        // roads is refused before anything is taken
+        let mut j8 = RoundJoin::new(8, 3).unwrap();
+        assert_eq!(j8.add(0, &shares[0]), Err(Refusal::Malformed));
+        let mut j = RoundJoin::new(7, 3).unwrap();
+        for (i, s) in shares.iter().enumerate() { j.add(i as u16, s).unwrap(); }
+        assert_eq!(j.take_first(b"A", b"B", &three_roads()[..2]).err(), Some(Refusal::Malformed));
+        // a later round is held in a secret, and only one that would take it
+        let (mut held, _) = proven_pair();
+        held.hold_round(bytes(9)).unwrap();
+        assert_eq!(j.take_later(&mut held, b"A", b"B", &three_roads()), Err(Refusal::RoundHeld));
+        let (mut free, _) = proven_pair();
+        assert_eq!(j.take_later(&mut free, b"A", b"B", &three_roads()), Ok(()));
+        assert!(free.holds_round());
+        assert_eq!(free.round, Some(round_value(&joined, &round_context(7, true, b"A", b"B", &three_roads()))));
         // a second, different share for one road voids the round
         let mut j = RoundJoin::new(7, 3).unwrap();
         j.add(0, &shares[0]).unwrap();
         let mut other = shares[0].clone(); other.bytes[3] ^= 9;
         assert_eq!(j.add(0, &other), Err(Refusal::Conflict));
-        assert_eq!(j.take(&ctx).err(), Some(Refusal::Conflict));
+        assert_eq!(j.take_first(b"A", b"B", &three_roads()).err(), Some(Refusal::Conflict));
     }
 
     #[test]
@@ -983,7 +1073,7 @@ mod tests {
             let forged = lock::Share { pad_id: 7, index: place, n: 3, bytes: vec![0u8; 32] };
             assert_eq!(j.add(0, &forged), Err(Refusal::WrongRoad));
         }
-        assert_eq!(j.take(b"ctx").err(), Some(Refusal::NotReady));
+        assert_eq!(j.take_first(b"A", b"B", &three_roads()).err(), Some(Refusal::NotReady));
     }
 
     #[test]
@@ -1030,12 +1120,26 @@ mod tests {
         assert!(ka.is_some() && ka == kb);
         let good = a2.save();
         assert_eq!(good.len(), STATE);
-        assert!(Secret::load(&good[..STATE - 1]).is_err());
-        let mut bad = good.clone(); bad[0] = 2; assert!(Secret::load(&bad).is_err());
-        let mut bad = good.clone(); bad[40] = 1; assert!(Secret::load(&bad).is_err()); // a round with no flag
-        let mut bad = good.clone(); bad[2] = 1; assert!(Secret::load(&bad).is_err()); // a flag with no round
-        let mut bad = good.clone(); bad[3] = 2; assert!(Secret::load(&bad).is_err());
-        let mut bad = good.clone(); for x in bad[4..36].iter_mut() { *x = 0; } assert!(Secret::load(&bad).is_err());
+        assert_eq!(Secret::load(&good[..STATE - 1]).err(), Some(Refusal::Malformed));
+        // damage: every single bit of a stored state
+        for bit in 0..STATE * 8 {
+            let mut bad = good.clone(); bad[bit / 8] ^= 1 << (bit % 8);
+            assert_eq!(Secret::load(&bad).err(), Some(Refusal::Damaged), "bit {bit}");
+        }
+        // The check's key is public: it is no defence against a writer. With the check made
+        // again, what is not a state `save` gives is still refused by its shape.
+        let reseal = |b: &mut Vec<u8>| { let c = hmac(&K_STATE, &b[..STATE_BODY]); b[STATE_BODY..].copy_from_slice(&c[..STATE - STATE_BODY]); };
+        let mut ok = good.clone(); reseal(&mut ok); assert_eq!(ok, good);
+        let mut bad = good.clone(); bad[0] = 3; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
+        let mut bad = good.clone(); bad[40] = 1; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed)); // a round with no flag
+        let mut bad = good.clone(); bad[2] = 1; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed)); // a flag with no round
+        let mut bad = good.clone(); bad[3] = 2; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
+        let mut bad = good.clone(); for x in bad[4..36].iter_mut() { *x = 0; } reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
+        // a round held by an end that is not settled: no secret reaches that state
+        assert_eq!(good[3], 0);
+        let mut bad = good.clone(); bad[2] = 1; bad[36] = 9; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
+        // and a writer who makes the check again can leave any state that has the shape of one
+        let mut theirs = good.clone(); theirs[4] ^= 1; reseal(&mut theirs); assert!(Secret::load(&theirs).is_ok());
         // the round was mixed and no session has confirmed since: no new round yet, and a loaded
         // state remembers that
         assert_eq!(b.hold_round(bytes(6)), Err(Refusal::Unsettled));

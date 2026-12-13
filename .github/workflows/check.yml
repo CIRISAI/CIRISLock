@@ -22,6 +22,16 @@ jobs:
         run: |
           ! grep -nE '^\s*(use|extern crate) ' cirislock.rs | grep -v 'use super::\*'
           ! grep -niE 'sha[0-9]|blake|hmac|aes|chacha' cirislock.rs
+  link:
+    name: Link reference (one file beside the lock, standard library only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and run the link reference's tests
+        run: rustc --edition 2021 -O --test cirislink.rs -o cirislink_tests && ./cirislink_tests
+      - name: No dependency
+        run: "! grep -nE '^\\s*(use|extern crate) ' cirislink.rs | grep -v 'use super::\\*'"
   lean:
     name: A part alone says nothing (Lean)
     runs-on: ubuntu-latest

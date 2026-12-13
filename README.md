@@ -49,6 +49,10 @@ It is one of three parts, each stated as one function and each published with it
 The lock is not yet joined to the other two. What joining needs from the network is listed under
 "What must be true, and what the lock cannot check".
 
+A second part stands beside the lock: `LINK.md` and `cirislink.rs`. Two devices that have met
+carry a secret they traded in the keys of every later session between them. That rests on a
+hash. No claim on this page is about it.
+
 ## The picture
 
 Tear a banknote in two. Either half alone is worth nothing and tells you nothing about the other.

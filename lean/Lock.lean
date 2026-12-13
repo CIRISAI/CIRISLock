@@ -1,7 +1,7 @@
 /-
 CIRISLock: a part alone says nothing.
 
-This file proves the first constraint of CIRISLOCK.md in the form the lock uses.
+This file proves the first constraint of README.md in the form the lock uses.
 Shares live in any finite commutative group `G` (bytes under XOR are one such group;
 so are strings of bytes). A secret `s` is split into `n + 1` shares: `n` random ones,
 `r : Fin n → G`, and a last one, `s - ∑ r`.
@@ -18,8 +18,9 @@ so are strings of bytes). A secret `s` is split into `n + 1` shares: `n` random 
                        choices under `s` as under `s'`. When the random shares are drawn
                        uniformly, that is: the view has the same distribution for every
                        secret.
-  * `view_last_indep`  hide the LAST share instead: the view is the random shares
-                       themselves, and does not mention the secret at all.
+  * `view_all_count_eq` the same count with ANY one of the `n + 1` shares hidden, the last
+                       included (`viewAll_last`: with the last hidden, what is left is the
+                       random shares, the same for every secret).
 
 What is NOT in this file. No probability measure is defined: "same distribution" is stated
 as equal counts under uniform choice, which is the same thing for a finite uniform space.
@@ -37,6 +38,7 @@ import Mathlib.Tactic.Abel
 import Mathlib.Data.Fintype.Pi
 import Mathlib.Data.Fintype.Prod
 import Mathlib.Data.Fintype.Card
+import Mathlib.Data.Fin.Tuple.Basic
 
 open Finset BigOperators
 
@@ -125,8 +127,48 @@ theorem view_count_eq [Fintype G] [DecidableEq G] {n : ℕ} (j : Fin n) (s s' : 
       show view j s r = v ↔ view j s' (shift j (s' - s) r) = v
       rw [view_shift]))
 
-/-- Hide the last share: what is left is the random shares, whatever the secret. -/
-theorem view_last_indep {n : ℕ} (s s' : G) (r : Fin n → G) :
-    (fun (_ : G) => r) s = (fun (_ : G) => r) s' := rfl
+/-- Every share in place order: the random shares, then the last. -/
+def shares {n : ℕ} (s : G) (r : Fin n → G) : Fin (n + 1) → G := Fin.snoc r (last s r)
+
+/-- What an outsider sees when ONE share of all `n + 1` is hidden, the last included: every
+    share, with the hidden place blanked. -/
+def viewAll {n : ℕ} (j : Fin (n + 1)) (s : G) (r : Fin n → G) : Fin (n + 1) → G :=
+  Function.update (shares s r) j 0
+
+/-- Hide the LAST share: what is left is the random shares, the same for every secret. -/
+theorem viewAll_last {n : ℕ} (s s' : G) (r : Fin n → G) :
+    viewAll (Fin.last n) s r = viewAll (Fin.last n) s' r := by
+  funext i
+  refine Fin.lastCases ?_ (fun k => ?_) i
+  · simp [viewAll]
+  · simp [viewAll, shares, Function.update, (Fin.castSucc_lt_last k).ne]
+
+/-- Hide a RANDOM share: under the shift, the view for `s'` is the view for `s`. -/
+theorem viewAll_shift {n : ℕ} (j : Fin n) (s s' : G) (r : Fin n → G) :
+    viewAll (Fin.castSucc j) s' (shift j (s' - s) r) = viewAll (Fin.castSucc j) s r := by
+  have h := views_equinumerous j s s' r
+  funext i
+  refine Fin.lastCases ?_ (fun k => ?_) i
+  · simp [viewAll, shares, Function.update, (Fin.castSucc_lt_last j).ne', h.2]
+  · by_cases hk : k = j
+    · subst hk; simp [viewAll]
+    · have hne : Fin.castSucc k ≠ Fin.castSucc j := fun e => hk (Fin.castSucc_injective n e)
+      simp [viewAll, shares, Function.update, hne, h.1 k hk]
+
+/-- **Equal counts, whichever share is hidden.** In a finite group, hide any ONE of the
+    `n + 1` shares. Every view arises from exactly as many random choices under one secret as
+    under any other. -/
+theorem view_all_count_eq [Fintype G] [DecidableEq G] {n : ℕ} (j : Fin (n + 1)) (s s' : G)
+    (v : Fin (n + 1) → G) :
+    Fintype.card {r : Fin n → G // viewAll j s r = v} =
+      Fintype.card {r : Fin n → G // viewAll j s' r = v} := by
+  refine Fin.lastCases ?_ (fun k => ?_) j
+  · exact Fintype.card_congr ((Equiv.refl _).subtypeEquiv (fun r => by
+      show viewAll (Fin.last n) s r = v ↔ viewAll (Fin.last n) s' r = v
+      rw [viewAll_last s s' r]))
+  · exact Fintype.card_congr ((shiftEquiv k (s' - s)).subtypeEquiv (fun r => by
+      show viewAll (Fin.castSucc k) s r = v ↔
+        viewAll (Fin.castSucc k) s' (shift k (s' - s) r) = v
+      rw [viewAll_shift]))
 
 end CIRISLock

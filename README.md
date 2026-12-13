@@ -5,9 +5,9 @@ function. It rests on no problem believed to be hard: no key exchange, no signat
 safety rests instead on three things anyone can name: that no outsider saw every road, that the
 random bytes were truly random, and that a byte of pad is never used twice.**
 
-*Version 4, 6 December 2026. This design was broken twice by hostile reviews on the day it was
-written. A third review found no break of the core and four faults. All three reports are kept
-beside it.*
+*Version 5, 13 December 2026. This design was broken twice by hostile reviews on the day it was
+written. A third review found no break of the core and four faults. A fourth found no break of
+the core and three faults. All four reports are kept beside it.*
 
 - *Version 1 let a message choose where its own authenticator key was read from. An attacker who
   knew one plaintext could forge (`reports/ATTACK_REPORT_1.md`, `history/cirislock_v1_broken.rs`).*
@@ -18,7 +18,12 @@ beside it.*
   rolled back over wiped bytes met an all-zero key; pad growth depended on arrival order; one
   sentence about confirmation promised more than the code; a half-written state was accepted
   (`reports/ATTACK_REPORT_3.md`, `history/cirislock_v3.rs`).*
-- *Version 4 answers them. It has not yet been attacked.*
+- *Version 4 answered them. The fourth review found no break of the core and three faults: a
+  writer whose mask counter was rolled back over wiped bytes sealed with a mask of zeros, so the
+  message left in the clear; a reader that reached its failure limit kept its pad until the next
+  message came; and copies of pad bytes were left unwiped. It also found the print's bound stated
+  for more than was proved (`reports/ATTACK_REPORT_4.md`, `history/cirislock_v4.rs`).*
+- *Version 5 answers them. It has not yet been attacked.*
 
 *Every attack the reference can refuse is a test in it. Three cannot be refused by any code here,
 and are conditions instead: random strings that are not random, a state loaded from an older
@@ -27,7 +32,7 @@ save, and storage that keeps what was wiped.*
 *A lock is only as good as the recorded attempts to break it. This is published so that the next
 break can be found.*
 
-*The reference is `cirislock.rs`: one file, the standard library only, 19 tests. It is a statement
+*The reference is `cirislock.rs`: one file, the standard library only, 25 tests. It is a statement
 of the design that can be run. It is not hardened software and guards nothing yet.*
 
 ## What it is for
@@ -62,7 +67,8 @@ random and used once, one half carries no information at all about the whole.
 
 ## The whole of it
 
-Everything is XOR and arithmetic modulo the prime `2^61 - 1`.
+Everything is XOR, arithmetic modulo the prime `2^61 - 1`, and, for the print alone,
+multiplication in the field of `2^128` elements.
 
 | operation | what it does | what it costs |
 |---|---|---|
@@ -84,11 +90,11 @@ Like the kernel, the lock is a function of what a node holds and of nothing else
 
 | | The constraint | How it is met | Status |
 |---|---|---|---|
-| 1 | **A part alone says nothing.** Hide any one share: the others have the same distribution whatever the secret, against unlimited computing. *Condition:* the `n - 1` random strings are uniform, independent and used once. | XOR with a fixed value is a bijection (the two-line proof is at the head of the reference). | PROVED (Shannon 1949). Machine-checked in Lean (`lean/Lock.lean`) for any number of shares over any finite commutative group, as a counting statement: with one share hidden, each view arises from exactly as many random choices under one secret as under any other (`view_count_eq`; `view_last_indep` for the last share). Under uniform random shares that is equal distributions. The Lean file defines no probability measure and is not tied to the Rust. RUN, exhaustive and through `split` itself: `n = 3`, every 1-byte secret, all 65,536 random choices, every pair of shares; `n = 2`, every secret (`a_part_alone_says_nothing`). Four planted leaks must be caught by the same detector, among them a split that redraws when two random strings are equal (`planted_leaks_are_caught`). |
-| 2 | **Any arrival order gives the same outcome.** | A share carries its pad, its place and the count. One share is held per place; the same share again changes nothing; no pad exists before the last share. | Monotone when no two shares conflict, so by the CALM theorem it needs no coordination. Two different shares for one place void the round in every order; the round is run again. RUN: four orders with repeats; a conflicting share in three orders (`any_arrival_order_gives_the_same_pad`). |
+| 1 | **A part alone says nothing.** Hide any one share: the others have the same distribution whatever the secret, against unlimited computing. *Condition:* the `n - 1` random strings are uniform, independent and used once. | XOR with a fixed value is a bijection (the two-line proof is at the head of the reference). | PROVED (Shannon 1949). Machine-checked in Lean (`lean/Lock.lean`) for any number of shares over any finite commutative group, as a counting statement: with one share hidden, each view arises from exactly as many random choices under one secret as under any other (`view_count_eq`; `view_all_count_eq` for any one of all the shares, the last included). Under uniform random shares that is equal distributions. The Lean file defines no probability measure and is not tied to the Rust. RUN, exhaustive and through `split` itself: `n = 3`, every 1-byte secret, all 65,536 random choices, every pair of shares; `n = 2`, every secret (`a_part_alone_says_nothing`). Four planted leaks must be caught by the same detector, among them a split that redraws when two random strings are equal (`planted_leaks_are_caught`). |
+| 2 | **Any arrival order gives the same outcome.** | A share carries its pad, its place and the count. One share is held per place; the same share again changes nothing; no pad exists before the last share. | Monotone when no two shares conflict, so by the CALM theorem it needs no coordination. Two different shares for one place void the round in every order in which both arrive before the pad is taken; the round is run again. A share that arrives after the pad was taken voids nothing: if the first was the false one, the print shows it. RUN: four orders with repeats; a conflicting share in three orders (`any_arrival_order_gives_the_same_pad`); a true share that arrives too late (`review4_a_share_that_comes_after_the_pad_was_taken_voids_nothing_and_the_print_shows_it`). |
 | 3 | **A byte is used once, with nobody to ask.** | One writer per direction; counters that only grow; keys and masks in separate ranges fixed by the pad's length. | RUN: `a_byte_is_used_once_and_a_late_message_is_lost`, `the_layout_is_not_a_choice`, `save_and_load_carry_on`. *Condition:* both ends store their state durably and never load an older one (below). |
 | 4 | **What the reader accepts is what the writer sealed.** The tag covers the header and the plaintext. One forgery attempt succeeds with probability at most `((b + 3) / (2^61 - 1))^2`, where `b` is the larger number of 7-byte blocks of the forged and the genuine data. Messages are capped at 1 MiB, so one attempt is below `2^-87`. A receiver closes after 65,536 failures, so over the life of one direction of one pad the total is below `2^-71`, whatever the forger's computing. *Conditions:* the key slot is uniform, unknown to the forger and used once; the failure count is never rolled back. | Wegman and Carter (1981). The key slot is fixed by the message counter. The argument is written out at the head of the reference. | PROVED on paper for this construction, given its conditions; not machine-checked. RUN: every single-bit change refused; both reviews' forgery, crash, guessing, reflection and tampered-road attacks refused (`attack_*`). |
-| 5 | **A receiver opens nothing until it holds an authentic print equal to its own.** | Each pad has a print: an authenticator, under 32 bytes of the pad itself, of every byte the pad uses. Each end sends its print, sealed, first. A receiver that gets a different print closes for good and wipes its pad. A sender may seal at once; what it seals before the far end confirms is lost, not exposed. Two pads that differ have the same print with probability at most `((N/7 + 3) / (2^61 - 1))^2` for a pad of `N` bytes: below `2^-87` at 1 MiB and below `2^-67` at the 1 GiB cap. | RUN: `attack_one_tampered_road_is_refused`, `nothing_before_confirmation`, `a_closed_or_poisoned_receiver_keeps_no_pad`. Not enforced: a sender is not told that the far receiver closed. |
+| 5 | **A receiver opens nothing until it holds an authentic print equal to its own.** | Each pad has a print: 16 bytes made from every bit of the pad, used or not, under the pad's first 32 bytes, which are used for nothing else. Each end sends its print, sealed, first. A receiver that gets a different print closes for good and wipes its pad. A sender may seal at once; what it seals is refused at the far end until that end has confirmed, and is never exposed. Two ends whose pads have one length and differ in any bit confirm each other with probability at most `(N/16 + 8) / 2^128` for a pad of `N` bytes: below `2^-111` at 1 MiB and below `2^-101` at the 1 GiB cap, whatever the computing of whoever changed a share. *Condition:* the pad's first 32 bytes are uniform and unseen by whoever changed it. The argument is written out at the head of the reference; it is on paper, not machine-checked. | PROVED on paper for this construction, given its condition. RUN: `attack_one_tampered_road_is_refused`, `nothing_before_confirmation`, `a_closed_or_poisoned_receiver_keeps_no_pad`, `review4_pads_that_differ_in_any_bit_have_different_prints` (every single bit of a small pad), `review4_the_print_is_linear_in_the_pad_and_the_field_is_a_field`. Not enforced: a sender is not told that the far receiver closed. |
 
 ## Where the secrecy comes from
 
@@ -127,11 +133,13 @@ someone who watches every road. A round is at most 1 MiB of shares.
    old messages open again and its failure count starts over. Each end must save its whole state
    (`save`) before a sealed message leaves or after one is opened or refused, and must never load
    an older state. The reference cannot detect a stale load. Two devices must never share a pad.
-   Counters and pad bytes must be stored together and atomically. A state whose counters lag its
-   wiped bytes is refused when used (a wiped slot seals and opens nothing), and one whose counters
-   run ahead is refused when loaded. **The saved state is the pad.** It must be kept as secret as
+   Counters and pad bytes must be stored together and atomically. A spent key slot records the
+   mask counter as it stood when the slot was spent. A state whose key counter lags its spent
+   slots is refused when used (a spent slot seals and opens nothing). A state whose mask counter
+   differs from the one its last spent slot records, or whose counters run ahead, is refused
+   when loaded (`review4_a_mask_counter_that_lags_or_leads_is_refused_when_loaded`). **The saved state is the pad.** It must be kept as secret as
    the pad and protected from change: whoever can write it can switch off the print check.
-4. **Spent pad is gone.** The reference overwrites the bytes it has spent, the shares a joiner held, the joined pad it was given, and the whole pad of a receiver that closes. That is not erasure on
+4. **Spent pad is gone.** The reference overwrites the bytes it has spent, the shares a joiner held, the joined pad it was given, and the whole pad of a receiver that closes, at the failure that closes it. It does not overwrite copies on the stack, and what `round_bytes` returns is the caller's to wipe. That is not erasure on
    flash storage or in a swap file, and a compiler may remove such writes. Real erasure is OWED.
 
 ## What the lock makes plain, because nothing else is in the way
@@ -189,14 +197,14 @@ This is the only cryptography on the wire.
 
 ## What it is not yet
 
-- Sound by any record. Three hostile reviews: two breaks, then four faults. Version 4 has had a
-  fourth review only if `reports/ATTACK_REPORT_4.md` is present.
-- Stated in Lean beyond constraint 1. OWED: the forgery bound of constraint 4, and a link between
+- Sound by any record. Four hostile reviews: two breaks, then four faults, then three. Version 5
+  has had a fifth review only if `reports/ATTACK_REPORT_5.md` is present.
+- Stated in Lean beyond constraint 1. OWED: the forgery bound of constraint 4, the print bound of constraint 5, and a link between
   the Lean group and the reference's bytes.
 - Sized: pad per pair per year.
 - Supplied with randomness, erasure, durable counters, or road checking. Each is named above.
-- Hardened. The tag comparison and the modular reduction avoid data-dependent branches and
-  division, as written; what a compiler makes of them has not been examined.
+- Hardened. The tag comparison, the modular reduction and the field multiplication avoid
+  data-dependent branches and division, as written; what a compiler makes of them has not been examined.
 
 ## Prior art: this is not a new lock
 

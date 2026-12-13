@@ -33,7 +33,7 @@ jobs:
       - name: No dependency
         run: "! grep -nE '^\\s*(use|extern crate) ' cirislink.rs | grep -v 'use super::\\*'"
   lean:
-    name: A part alone says nothing (Lean)
+    name: A part alone says nothing; lost messages never part two ends (Lean)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -46,4 +46,4 @@ jobs:
           use-github-cache: true
           use-mathlib-cache: true
       - name: No admitted gap
-        run: "! grep -n 'sorry' lean/Lock.lean | grep -vi 'no `sorry`'"
+        run: "! grep -n 'sorry' lean/Lock.lean lean/Link.lean | grep -vi 'no `sorry`'"

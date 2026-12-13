@@ -1,4 +1,4 @@
-//! CIRISLock, reference, version 4. Standard library only. No hash, no key exchange, no signature.
+//! CIRISLock, reference, version 5. Standard library only. No hash, no key exchange, no signature.
 //!
 //! Version 1 let a message choose where its authenticator key was read from (reports/ATTACK_REPORT_1.md).
 //! Version 2 fixed that and was broken again (reports/ATTACK_REPORT_2.md): its tag covered the ciphertext,
@@ -7,14 +7,21 @@
 //! kept whichever share came first. Version 3 answered those; a third review (reports/ATTACK_REPORT_3.md)
 //! found no break of the core and four faults: a counter rolled back over wiped bytes met an
 //! all-zero key; stamped growth depended on arrival order; one sentence about confirmation
-//! promised more than the code; and a half-loaded state was accepted. Version 4 answers them.
+//! promised more than the code; and a half-loaded state was accepted. Version 4 answered them.
+//! A fourth review (reports/ATTACK_REPORT_4.md) found no break of the core and three faults: a
+//! writer whose MASK counter was rolled back over wiped bytes sealed with a mask of zeros, so
+//! the message left in the clear; a reader that reached its failure limit kept its pad until
+//! the next message came; and three copies of pad bytes were left unwiped. Version 5 answers
+//! them: a spent key slot now records the mask counter, and a state whose two counters do not
+//! agree with it is refused when loaded.
 //! Every attack the reference CAN refuse is a test below. Three cannot be refused by any code
 //! here and are conditions instead: random strings that are not random, a state loaded from an
 //! older save, and storage that keeps what was wiped.
 //!
 //! Operations: `split`, `Joiner`, `pads`, `SendPad::{confirm, seal, stamp, save, load}`,
 //! `RecvPad::{open, check, save, load}`.
-//! Everything is XOR and arithmetic modulo the prime 2^61 - 1.
+//! Everything is XOR, arithmetic modulo the prime 2^61 - 1, and, for the print alone,
+//! multiplication in the field of 2^128 elements.
 //! Random bytes are an INPUT: this file never makes any.
 //!
 //! WHY A PART ALONE SAYS NOTHING. Fix a secret s and all the random shares but one. As the
@@ -28,15 +35,46 @@
 //! with independent keys, t = len * r^(b+1) + d_1 * r^b + ... + d_b * r + s (mod p), where d_1..d_b
 //! are the 7-byte blocks of d and len its length. Distinct d give distinct polynomials (the
 //! header has fixed length, blocks are below p, and the length is the leading coefficient).
-//! Someone who has seen NO tag under the slot must hit t = f(r) + s with s unknown and near
-//! uniform: at most 2 / 2^61 per half. Someone who has seen ONE genuine (d, t) and offers
-//! (d', t') must have f_d(r) - f_d'(r) = t - t', a nonzero polynomial of degree at most b + 1
-//! with b the larger block count, so at most b + 1 roots among near-uniform r (zero has double
-//! weight): at most (b + 3) / (2^61 - 1) per half. The halves are independent, so one attempt
-//! succeeds with probability at most ((b + 3) / (2^61 - 1))^2. MAX_LEN caps b at 149,801, so one
-//! attempt is below 2^-87, and the MAX_FAILS attempts a receiver tolerates are together below
-//! 2^-71, for each direction of each pad, PROVIDED the counters and the failure count are never
-//! rolled back. This holds whatever the forger's computing.
+//! Each of r and s is 61 bits of pad reduced mod p, so every residue has weight 2^-61 and zero
+//! has twice that. Someone who has seen NO tag under the slot must hit t = f(r) + s with s
+//! unknown: at most 2 / 2^61 per half. Someone who has seen ONE genuine (d, t) and offers
+//! (d', t') succeeds exactly when f_d(r) - f_d'(r) = t - t', a nonzero polynomial of degree at
+//! most b + 1 with b the larger block count, so for each t at most b + 1 values of r. Having seen
+//! t, the forger knows r is likelier where s would be zero, so the count is taken over every
+//! pair (r, s), grouped by the t it shows: the pairs on which a forgery succeeds weigh at most
+//! p * (b + 2) / 2^122 where s is not zero, and at most 2^-61 more where it is. That is below
+//! (b + 3) / (2^61 - 1) per half. The halves have independent keys, so one attempt succeeds with
+//! probability at most ((b + 3) / (2^61 - 1))^2. MAX_LEN caps b at 149,801, so one attempt is
+//! below 2^-87, and the MAX_FAILS attempts a receiver tolerates are together below 2^-71, for
+//! each direction of each pad, PROVIDED the counters and the failure count are never rolled
+//! back. This holds whatever the forger's computing.
+//!
+//! WHY TWO PADS THAT DIFFER HAVE DIFFERENT PRINTS. Whoever changes a share on its road adds a
+//! difference of its own choosing to the far end's pad, by XOR, without seeing the pad. The
+//! print is made so that XOR is its arithmetic: in the field of 2^128 elements addition IS XOR.
+//! The pad's first 32 bytes are two field elements K and W, used for the print and for nothing
+//! else. All the rest of the pad, used or not, is cut into 16-byte blocks D_1..D_b (a short
+//! block, if any, first). The print is
+//!     D_1 * K^(b+1) + D_2 * K^b + ... + D_b * K^2 + W * K.
+//! Write Q for the part without W, so the print is p = Q(K) + W * K. It travels sealed. Let
+//! the far pad be the near pad plus a difference (k, w, E) that is not all zero, and let c be
+//! any value the changer names: by adding c to the sealed print on its way it can make the far
+//! end compare its own print with p + c. The far end confirms only if the two prints differ by
+//! exactly c. Give the changer more than it has: every byte of the pad but K and W, and p too.
+//! For each K that is not zero exactly one W gives p, so what it sees leaves K uniform over
+//! the nonzero values (p = 0 or K = 0 has probability below 2^-126 and is counted as a loss).
+//!   - k = 0: with K fixed the print is linear in (W, D), so the difference of the prints is
+//!     the print of (w, E) alone: a polynomial in K, not zero, with no constant term and degree
+//!     at most b + 1. It equals c for at most b + 1 values of K.
+//!   - k not 0: put W = (p + Q(K)) / K into the difference and multiply by K. The result is a
+//!     polynomial in K of degree at most b + 2 whose constant term is p * k, which is not zero.
+//!     The difference equals c for at most b + 2 values of K.
+//! So two ends whose pads have one length (the joiner fixes it before it takes a share) and
+//! differ in ANY bit confirm each other with probability at most (b + 7) / 2^128: below 2^-111
+//! for a pad of 1 MiB and below 2^-101 at the cap, whatever the changer's computing. This needs
+//! K and W to be uniform, unseen by whoever chose the difference and by whoever names c, and
+//! used for nothing else. It does not rest on the tag or the mask of the message that carries
+//! the print.
 
 /// The prime 2^61 - 1.
 const P: u128 = (1u128 << 61) - 1;
@@ -52,8 +90,8 @@ pub const MAX_LEN: usize = 1 << 20;
 /// The layout is a function of the pad's length alone: one key slot for every 256 bytes of each
 /// direction's half. Neither end chooses it, so the ends cannot disagree.
 pub const SLOT_EVERY: usize = 256;
-/// Longest joined pad, in bytes. The print's collision bound grows with the pad: at this cap two
-/// different pads have the same print with probability below 2^-67.
+/// Longest joined pad, in bytes. The print's bound grows with the pad: at this cap two pads that
+/// differ in any bit confirm each other with probability below 2^-101.
 pub const MAX_PAD: usize = 1 << 30;
 
 const SEALED: u8 = 0;
@@ -83,9 +121,14 @@ pub enum Refusal {
 }
 
 fn wipe(b: &mut [u8]) { for x in b.iter_mut() { *x = 0; } std::hint::black_box(&b); }
-/// True when every byte is zero, without stopping at the first that is not. A key slot is all
-/// zero only if it was wiped (a real one is, with probability 2^-256), so a zero slot is a spent slot.
+/// True when every byte is zero, without stopping at the first that is not.
 fn all_zero(b: &[u8]) -> bool { let mut d = 0u8; for x in b { d |= x; } std::hint::black_box(d) == 0 }
+/// A key slot's first MARK bytes are all zero only if it was wiped (a real slot's are, with
+/// probability 2^-192), so such a slot is a spent slot. Its last 8 bytes then hold the mask
+/// counter as it stood when the slot was spent, which is public: it travels in every header.
+const MARK: usize = KEY - 8;
+fn spent(slot: &[u8]) -> bool { all_zero(&slot[..MARK]) }
+fn spend(slot: &mut [u8], mask_counter: usize) { wipe(slot); slot[MARK..].copy_from_slice(&(mask_counter as u64).to_le_bytes()); }
 
 // ---------------------------------------------------------------- shares
 
@@ -112,7 +155,10 @@ pub fn split(pad_id: u64, secret: &[u8], random: &[Vec<u8>]) -> Result<Vec<Share
 
 /// Collects the shares of ONE pad: at most one share per index. The same share twice changes
 /// nothing. Two DIFFERENT shares for one index poison the joiner for good, whichever came first,
-/// so the outcome does not depend on arrival order: the round is void and must be run again.
+/// so the outcome does not depend on the order in which shares arrive BEFORE `take`: the round
+/// is void and must be run again. A second share that arrives after `take` is too late to void
+/// it: if the first was the false one, the pad taken differs from the far end's, and it is the
+/// print that shows it (`pads`).
 pub struct Joiner { pad_id: u64, n: u16, len: usize, held: Vec<Option<Vec<u8>>>, poisoned: bool }
 
 impl Joiner {
@@ -133,6 +179,7 @@ impl Joiner {
     }
     pub fn ready(&self) -> bool { !self.poisoned && self.held.iter().all(|h| h.is_some()) }
     /// Every share in place order, with the pad's name and count: what a growth round stamps.
+    /// It holds every share, and so the whole pad: the caller MUST wipe it after use.
     pub fn round_bytes(&self) -> Result<Vec<u8>, Refusal> {
         if self.poisoned { return Err(Refusal::Conflict); }
         if !self.ready() { return Err(Refusal::NotReady); }
@@ -183,6 +230,31 @@ fn tag(key: &[u8], data: &[u8]) -> [u8; TAG] {
     out
 }
 
+/// Multiply in the field of 2^128 elements: polynomials over bits, modulo
+/// x^128 + x^7 + x^2 + x + 1. Bit i of the number is the coefficient of x^i. No branch and no
+/// table depends on the operands.
+fn gf_mul(mut a: u128, mut b: u128) -> u128 {
+    let mut r = 0u128;
+    for _ in 0..128 {
+        r ^= a & 0u128.wrapping_sub(b & 1);
+        let carry = 0u128.wrapping_sub(a >> 127);
+        a = (a << 1) ^ (0x87 & carry);
+        b >>= 1;
+    }
+    r
+}
+
+/// The print of a pad, as the head of this file sets out. `key` is the pad's first 32 bytes
+/// (K, then W); `data` is every other byte of the pad, used or not. A short block goes FIRST and
+/// W goes last.
+fn print_of(key: &[u8], data: &[u8]) -> [u8; TAG] {
+    let k = le(&key[..16]);
+    let short = data.len() % 16;
+    let mut acc = if short == 0 { 0 } else { gf_mul(le(&data[..short]), k) };
+    for block in data[short..].chunks(16) { acc = gf_mul(acc ^ le(block), k); }
+    gf_mul(acc ^ le(&key[16..32]), k).to_le_bytes()
+}
+
 /// Compare without stopping at the first difference.
 fn same(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() { return false; }
@@ -213,7 +285,7 @@ impl Drop for RecvPad { fn drop(&mut self) { wipe(&mut self.keys); wipe(&mut sel
 
 /// Cut one joined pad into its parts, the same way at both ends, as a function of its length
 /// alone: [print key: 32 | A-to-B keys | A-to-B mask | B-to-A keys | B-to-A mask].
-/// The PRINT of a pad is a 16-byte authenticator of the whole of the rest under the print key.
+/// The PRINT of a pad is 16 bytes made from EVERY bit of it (`print_of`).
 /// Each end sends its print, sealed, before anything else; an end that receives a print
 /// different from its own knows the two pads differ and closes. Consumes and wipes `joined`.
 pub fn pads(pad_id: u64, role: Role, mut joined: Vec<u8>) -> Result<(SendPad, RecvPad), Refusal> {
@@ -221,7 +293,7 @@ pub fn pads(pad_id: u64, role: Role, mut joined: Vec<u8>) -> Result<(SendPad, Re
     let half = (joined.len() - KEY) / 2;
     let slots = half / SLOT_EVERY;                 // at least 2
     let k = slots * KEY;
-    let print = tag(&joined[..KEY], &joined[KEY..KEY + 2 * half]);
+    let print = print_of(&joined[..KEY], &joined[KEY..]);
     let (ab, ba) = (joined[KEY..KEY + half].to_vec(), joined[KEY + half..KEY + 2 * half].to_vec());
     wipe(&mut joined);
     let mk_s = |d: u8, h: &[u8]| SendPad { pad_id, dir: d, print, keys: h[..k].to_vec(), mask: h[k..].to_vec(), next_i: 0, next_mask: 0, confirm_sent: false };
@@ -231,13 +303,21 @@ pub fn pads(pad_id: u64, role: Role, mut joined: Vec<u8>) -> Result<(SendPad, Re
     Ok(out)
 }
 
-/// A stored state must have the shape `pads` gives, and everything below its counters must be
-/// wiped. A state whose counters lag its bytes would otherwise meet all-zero keys and masks.
-fn state_ok(keys: &[u8], mask: &[u8], next_i: u64, next_mask: usize) -> bool {
+/// A stored state must have the shape `pads` gives; every key slot below its key counter must
+/// be spent; every mask byte below its mask counter must be wiped; and the last spent slot must
+/// record that same mask counter. So a state whose key counter lags meets a spent slot when
+/// used, and a state whose mask counter lags or leads is refused here. A `dead` state (closed
+/// or poisoned) holds no pad at all.
+fn state_ok(keys: &[u8], mask: &[u8], next_i: u64, next_mask: usize, dead: bool) -> bool {
     let half = keys.len() + mask.len();
-    keys.len() % KEY == 0 && half / SLOT_EVERY >= 2 && keys.len() / KEY == half / SLOT_EVERY
-        && next_i <= (keys.len() / KEY) as u64 && next_mask <= mask.len()
-        && all_zero(&keys[..next_i as usize * KEY]) && all_zero(&mask[..next_mask])
+    if !(keys.len() % KEY == 0 && half / SLOT_EVERY >= 2 && keys.len() / KEY == half / SLOT_EVERY
+        && next_i <= (keys.len() / KEY) as u64 && next_mask <= mask.len()) { return false; }
+    if dead { return all_zero(keys) && all_zero(mask); }
+    let n = next_i as usize;
+    let mut ok = all_zero(&mask[..next_mask]);
+    for i in 0..n { ok &= spent(&keys[i * KEY..(i + 1) * KEY]); }
+    let recorded = if n == 0 { 0 } else { le(&keys[n * KEY - 8..n * KEY]) };
+    ok && recorded == next_mask as u128
 }
 
 fn put(v: &mut Vec<u8>, b: &[u8]) { v.extend_from_slice(&(b.len() as u64).to_le_bytes()); v.extend_from_slice(b); }
@@ -265,7 +345,10 @@ impl SendPad {
         let mut at = 26 + TAG;
         let keys = get(b, &mut at)?.to_vec(); let mask = get(b, &mut at)?.to_vec();
         let next_i = le(&b[10..18]) as u64; let next_mask = usize::try_from(le(&b[18..26])).map_err(|_| Refusal::Malformed)?;
-        if at != b.len() || b[8] > 1 || b[9] > 1 || (keys.len() / KEY) as u64 > u32::MAX as u64 || next_i > (keys.len() / KEY) as u64 || !state_ok(&keys, &mask, next_i, next_mask) || ((b[9] == 1) && next_i == 0) { return Err(Refusal::Malformed); }
+        if at != b.len() || b[8] > 1 || b[9] > 1 || (keys.len() / KEY) as u64 > u32::MAX as u64 || next_i > (keys.len() / KEY) as u64 || !state_ok(&keys, &mask, next_i, next_mask, false) || ((b[9] == 1) && next_i == 0) {
+            let (mut keys, mut mask) = (keys, mask); wipe(&mut keys); wipe(&mut mask);
+            return Err(Refusal::Malformed);
+        }
         let mut print = [0u8; TAG]; print.copy_from_slice(&b[26..26 + TAG]);
         Ok(SendPad { pad_id: le(&b[0..8]) as u64, dir: b[8], confirm_sent: b[9] == 1, next_i, next_mask, print, keys, mask })
     }
@@ -274,7 +357,7 @@ impl SendPad {
         if body.len() > MAX_LEN { return Err(Refusal::Malformed); }
         if self.messages_left() == 0 || (masked && body.len() > self.mask_left()) { return Err(Refusal::PadSpent); }
         let ko = self.next_i as usize * KEY;
-        if all_zero(&self.keys[ko..ko + KEY]) { return Err(Refusal::PadSpent); } // a wiped slot is never used again
+        if spent(&self.keys[ko..ko + KEY]) { return Err(Refusal::PadSpent); } // a spent slot is never used again
         let head = header(self.pad_id, self.dir, kind, self.next_i, self.next_mask as u64, body.len() as u32);
         // the tag covers the header and the PLAINTEXT (or the public data of a stamp)
         let mut tagged = head.to_vec(); tagged.extend_from_slice(body);
@@ -287,7 +370,7 @@ impl SendPad {
             self.next_mask += body.len();
         }
         out.extend_from_slice(&t);
-        wipe(&mut self.keys[ko..ko + KEY]);
+        spend(&mut self.keys[ko..ko + KEY], self.next_mask);
         self.next_i += 1;
         Ok(out)
     }
@@ -329,10 +412,23 @@ impl RecvPad {
         let mut at = 30 + TAG;
         let keys = get(b, &mut at)?.to_vec(); let mask = get(b, &mut at)?.to_vec();
         let next_i = le(&b[10..18]) as u64; let next_mask = usize::try_from(le(&b[18..26])).map_err(|_| Refusal::Malformed)?;
-        if at != b.len() || b[8] > 1 || b[9] > 3 || next_i > (keys.len() / KEY) as u64 || !state_ok(&keys, &mask, next_i, next_mask) || le(&b[26..30]) as u32 > MAX_FAILS || ((b[9] & 1 == 1) && next_i == 0) { return Err(Refusal::Malformed); }
+        let fails = le(&b[26..30]) as u32;
+        let dead = b[9] & 2 == 2 || fails >= MAX_FAILS;
+        if at != b.len() || b[8] > 1 || b[9] > 3 || next_i > (keys.len() / KEY) as u64 || fails > MAX_FAILS || !state_ok(&keys, &mask, next_i, next_mask, dead) || ((b[9] & 1 == 1) && next_i == 0) {
+            let (mut keys, mut mask) = (keys, mask); wipe(&mut keys); wipe(&mut mask);
+            return Err(Refusal::Malformed);
+        }
         let mut print = [0u8; TAG]; print.copy_from_slice(&b[30..30 + TAG]);
         Ok(RecvPad { pad_id: le(&b[0..8]) as u64, dir: b[8], confirmed: b[9] & 1 == 1, poisoned: b[9] & 2 == 2,
-            next_i, next_mask, fails: le(&b[26..30]) as u32, print, keys, mask })
+            next_i, next_mask, fails, print, keys, mask })
+    }
+
+    /// Count one forgery. At the limit the pad is wiped at once, so a state saved after the last
+    /// failure holds no pad.
+    fn fail(&mut self) -> Refusal {
+        self.fails += 1;
+        if self.fails >= MAX_FAILS { wipe(&mut self.keys); wipe(&mut self.mask); }
+        Refusal::Forged
     }
 
     /// Everything a message says about itself is checked before any pad byte is trusted to it.
@@ -349,12 +445,12 @@ impl RecvPad {
         // counters and offsets tells an outsider nothing it does not pay for
         let slots = (self.keys.len() / KEY) as u64;
         let ko = match usize::try_from(i).ok().filter(|_| i < slots).and_then(|x| x.checked_mul(KEY)) {
-            Some(k) => k, None => { self.fails += 1; return Err(Refusal::Forged); } };
+            Some(k) => k, None => return Err(self.fail()) };
         let mo = match usize::try_from(mask_off).ok().filter(|m| *m >= self.next_mask && *m <= self.mask.len()) {
-            Some(m) => m, None => { self.fails += 1; return Err(Refusal::Forged); } };
+            Some(m) => m, None => return Err(self.fail()) };
         let used = if kind == STAMP { 0 } else { len };
-        if used > self.mask.len() - mo { self.fails += 1; return Err(Refusal::Forged); }
-        if all_zero(&self.keys[ko..ko + KEY]) { return Err(Refusal::Replayed); } // a wiped slot opens nothing
+        if used > self.mask.len() - mo { return Err(self.fail()); }
+        if spent(&self.keys[ko..ko + KEY]) { return Err(Refusal::Replayed); } // a spent slot opens nothing
         Ok((kind, i, ko, mo, used))
     }
 
@@ -362,6 +458,7 @@ impl RecvPad {
         wipe(&mut self.keys[self.next_i as usize * KEY..ko + KEY]);
         wipe(&mut self.mask[self.next_mask..mask_end]);
         self.next_i = i + 1; self.next_mask = mask_end;
+        spend(&mut self.keys[ko..ko + KEY], mask_end);
     }
 
     /// Open a sealed message or a confirmation. A confirmation returns an empty message.
@@ -376,7 +473,7 @@ impl RecvPad {
         let mut tagged = sealed[..HEAD].to_vec();
         tagged.extend(sealed[HEAD..HEAD + used].iter().zip(&self.mask[mo..mo + used]).map(|(c, x)| c ^ x));
         if !same(&tag(&self.keys[ko..ko + KEY], &tagged), &sealed[HEAD + used..]) {
-            wipe(&mut tagged); self.fails += 1; return Err(Refusal::Forged);
+            wipe(&mut tagged); return Err(self.fail());
         }
         let msg = tagged[HEAD..].to_vec(); wipe(&mut tagged);
         self.accept(i, ko, mo + used);
@@ -395,7 +492,9 @@ impl RecvPad {
         if kind != STAMP { return Err(Refusal::Malformed); }
         if !self.confirmed { return Err(Refusal::Unconfirmed); }
         let mut tagged = stamp[..HEAD].to_vec(); tagged.extend_from_slice(public);
-        if !same(&tag(&self.keys[ko..ko + KEY], &tagged), &stamp[HEAD..]) { self.fails += 1; return Err(Refusal::Forged); }
+        let good = same(&tag(&self.keys[ko..ko + KEY], &tagged), &stamp[HEAD..]);
+        wipe(&mut tagged); // in a growth round the public data is every share of the new pad
+        if !good { return Err(self.fail()); }
         self.accept(i, ko, mo.max(self.next_mask));
         Ok(())
     }
@@ -768,5 +867,149 @@ mod tests {
         for _ in 0..100000 { x = (x * 6364136223846793005 + 1442695040888963407) % (1u128 << 122); assert_eq!(red(x), x % P); }
         assert_eq!(word61(&[0xff; 8]), 0);
         assert_eq!(word61(&[1, 0, 0, 0, 0, 0, 0, 0xe0]), 1);
+    }
+
+    // ---- the fourth review (reports/ATTACK_REPORT_4.md)
+
+    #[test]
+    fn review4_a_mask_counter_that_lags_or_leads_is_refused_when_loaded() {
+        // Version 4 loaded a writer whose mask counter had been rolled back over wiped bytes. It
+        // then sealed with a mask of zeros, and the message left in the clear.
+        let ((mut a_s, _), (_, mut b_r)) = pair(51, 8192);
+        let x = a_s.seal(b"first message, 32 bytes long....").unwrap(); b_r.open(&x).unwrap();
+        let good = a_s.save();
+        assert!(SendPad::load(&good).is_ok());
+        for off in [0u64, 16, 47, 49, 4000] { // the counter stands at 16 + 32 = 48
+            let mut st = good.clone(); st[18..26].copy_from_slice(&off.to_le_bytes());
+            assert!(SendPad::load(&st).is_err(), "writer, mask counter {off}");
+        }
+        let good = b_r.save();
+        assert!(RecvPad::load(&good).is_ok());
+        for off in [0u64, 16, 47, 49, 4000] {
+            let mut st = good.clone(); st[18..26].copy_from_slice(&off.to_le_bytes());
+            assert!(RecvPad::load(&st).is_err(), "reader, mask counter {off}");
+        }
+        // a stamp spends a key slot and no mask, and the record still agrees
+        let st = a_s.stamp(b"public").unwrap(); assert_eq!(b_r.check(b"public", &st), Ok(()));
+        let (mut a2, mut b2) = (SendPad::load(&a_s.save()).unwrap(), RecvPad::load(&b_r.save()).unwrap());
+        assert_eq!(b2.open(&a2.seal(b"next").unwrap()), Ok(b"next".to_vec()));
+        // a reader that skipped messages records the counter of the one it opened
+        let _lost = a2.seal(b"lost").unwrap();
+        let kept = a2.seal(b"kept").unwrap();
+        assert_eq!(b2.open(&kept), Ok(b"kept".to_vec()));
+        assert!(RecvPad::load(&b2.save()).is_ok());
+    }
+
+    #[test]
+    fn review4_a_reader_that_reaches_its_limit_holds_no_pad_at_once() {
+        // Version 4 wiped a closed reader's pad only when the NEXT message came, so a state saved
+        // after the last failure held the whole pad.
+        let ((mut a_s, _), (_, mut b_r)) = pair(25, 4096);
+        let fresh = b_r.save();
+        let genuine = a_s.seal(b"hello").unwrap();
+        let n = genuine.len();
+        for g in 0..MAX_FAILS {
+            let mut f = genuine.clone();
+            for (j, x) in (g + 1).to_le_bytes().iter().enumerate() { f[n - TAG + j] ^= x; }
+            assert_eq!(b_r.open(&f), Err(Refusal::Forged));
+        }
+        assert_eq!(b_r.fails(), MAX_FAILS);
+        assert!(all_zero(&b_r.keys) && all_zero(&b_r.mask));
+        let mut reloaded = RecvPad::load(&b_r.save()).unwrap();
+        assert!(all_zero(&reloaded.keys) && all_zero(&reloaded.mask));
+        assert_eq!(reloaded.open(&genuine), Err(Refusal::Closed));
+        // a stored state that says it is closed, or poisoned, and still holds pad is refused
+        let mut st = fresh.clone(); st[26..30].copy_from_slice(&MAX_FAILS.to_le_bytes());
+        assert!(RecvPad::load(&st).is_err());
+        let mut st = fresh.clone(); st[9] |= 2;
+        assert!(RecvPad::load(&st).is_err());
+    }
+
+    #[test]
+    fn review4_pads_that_differ_in_any_bit_have_different_prints() {
+        // Version 4's print ignored 12 bits of its own key and the last byte of an odd-length
+        // pad, and its bound was stated for more than was proved.
+        let good = stream(41, 8193); // odd: a short first block
+        let p0 = pads(77, Role::A, good.clone()).unwrap().0.print;
+        let mut v4 = good.clone(); v4[7] ^= 0xe0; v4[8192] ^= 0xff; // what version 4 could not see
+        assert_ne!(pads(77, Role::A, v4.clone()).unwrap().0.print, p0);
+        let (mut a, mut b) = (pads(77, Role::A, good).unwrap(), pads(77, Role::B, v4).unwrap());
+        assert_eq!(b.1.open(&a.0.confirm().unwrap()), Err(Refusal::Conflict));
+        // every single bit of a smaller pad, the print key and the unused tail included
+        let small = stream(42, 1057);
+        let p0 = pads(77, Role::A, small.clone()).unwrap().0.print;
+        for bit in 0..1057 * 8 {
+            let mut x = small.clone(); x[bit / 8] ^= 1 << (bit % 8);
+            assert_ne!(pads(77, Role::A, x).unwrap().0.print, p0, "bit {bit}");
+        }
+    }
+
+    #[test]
+    fn review4_the_print_is_linear_in_the_pad_and_the_field_is_a_field() {
+        let x = 1u128 << 127;
+        assert_eq!(gf_mul(x, 2), 0x87); // x^127 * x = x^7 + x^2 + x + 1
+        let v = |seed: u64| le(&stream(seed, 16));
+        for i in 0..200u64 {
+            let (a, b, c) = (v(3 * i), v(3 * i + 1), v(3 * i + 2));
+            assert_eq!(gf_mul(a, 1), a);
+            assert_eq!(gf_mul(a, 0), 0);
+            assert_eq!(gf_mul(a, b), gf_mul(b, a));
+            assert_eq!(gf_mul(a, b ^ c), gf_mul(a, b) ^ gf_mul(a, c));
+            assert_eq!(gf_mul(gf_mul(a, b), c), gf_mul(a, gf_mul(b, c)));
+        }
+        // with K fixed the print is linear in the rest: a difference in the pad moves the print
+        // by the print of the difference alone, which is what the argument at the head uses
+        let (key, other) = (stream(9, 32), stream(12, 32));
+        let mix = |x: &[u8], y: &[u8]| -> Vec<u8> { x.iter().zip(y).map(|(p, q)| p ^ q).collect() };
+        let key_w = [&key[..16], &other[16..]].concat();        // the same K, another W
+        let key_sum = [&key[..16], &mix(&key[16..], &other[16..])[..]].concat();
+        for len in [16usize, 17, 31, 32, 1000, 1025] {
+            let (d, e) = (stream(10, len), stream(11, len));
+            let (pd, pe, ps) = (le(&print_of(&key, &d)), le(&print_of(&key_w, &e)), le(&print_of(&key_sum, &mix(&d, &e))));
+            assert_eq!(pd ^ pe, ps, "len {len}");
+        }
+    }
+
+    #[test]
+    fn review4_a_share_that_comes_after_the_pad_was_taken_voids_nothing_and_the_print_shows_it() {
+        let secret = stream(1, 2048);
+        let sh = split(9, &secret, &[stream(2, 2048)]).unwrap();
+        let mut evil = sh[0].clone(); evil.bytes[100] ^= 1;
+        // the false share first, the true one too late
+        let mut j = Joiner::new(9, 2, 2048).unwrap();
+        j.add(&evil).unwrap(); j.add(&sh[1]).unwrap();
+        let taken = j.take().unwrap();
+        assert_eq!(j.add(&sh[0]), Err(Refusal::Conflict));
+        assert_ne!(taken, secret);
+        let (mut a, mut b) = (pads(9, Role::A, secret).unwrap(), pads(9, Role::B, taken).unwrap());
+        let r = b.1.open(&a.0.confirm().unwrap());
+        assert!(r == Err(Refusal::Conflict) || r == Err(Refusal::Forged));
+        assert!(!b.1.confirmed());
+    }
+
+    #[test]
+    fn review4_no_input_makes_the_reference_panic() {
+        fn xs(seed: &mut u64) -> u64 { *seed ^= *seed << 13; *seed ^= *seed >> 7; *seed ^= *seed << 17; *seed }
+        let ((mut a_s, _), (_, b_r0)) = pair(61, 4096);
+        let gen = a_s.seal(b"some text here").unwrap();
+        let (st, sst) = (b_r0.save(), a_s.save());
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        for it in 0..40_000u64 {
+            let mut r = RecvPad::load(&st).unwrap();
+            let mut m = if it % 2 == 0 { gen.clone() } else { stream(xs(&mut seed), (xs(&mut seed) % 120) as usize) };
+            let k = (xs(&mut seed) % 6) as usize;
+            for _ in 0..k { if !m.is_empty() { let p = (xs(&mut seed) as usize) % m.len(); m[p] = xs(&mut seed) as u8; } }
+            if m.len() >= 10 && it % 3 == 0 { m[8] = 0; m[0..8].copy_from_slice(&77u64.to_le_bytes()); }
+            let _ = r.open(&m);
+            let _ = r.check(&m[..m.len().min(20)], &m);
+            let mut s2 = if it % 2 == 0 { st.clone() } else { sst.clone() };
+            for _ in 0..k { let p = (xs(&mut seed) as usize) % s2.len(); s2[p] = xs(&mut seed) as u8; }
+            if it % 5 == 0 { let l = (xs(&mut seed) as usize) % s2.len(); s2.truncate(l); }
+            if let Ok(mut r2) = RecvPad::load(&s2) { let _ = r2.open(&gen); }
+            if let Ok(mut s3) = SendPad::load(&s2) { let _ = s3.seal(b"x"); let _ = s3.stamp(b"y"); let _ = s3.confirm(); }
+            let mut j = Joiner::new(9, (xs(&mut seed) % 4) as u16 + 2, 8).unwrap();
+            let sh = Share { pad_id: 9, index: xs(&mut seed) as u16 % 7, n: xs(&mut seed) as u16 % 7, bytes: stream(it, (xs(&mut seed) % 10) as usize) };
+            let _ = j.add(&sh); let _ = j.round_bytes(); let _ = j.take();
+        }
     }
 }

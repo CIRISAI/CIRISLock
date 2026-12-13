@@ -1,17 +1,24 @@
-//! CIRISLink, reference, version 2. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 3. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
-//! It also hashed the transcript with an unkeyed hash, mixed attacker-chosen bytes into the
-//! one call where the secret meets the exchange, let a late save drop a round the far end had
-//! mixed, and let an attempt be finished on a secret it was not opened on. Version 2 answers
-//! those. Every attack the reference CAN refuse is a test below.
+//! Version 2 answered that. A second blind read found no break and two faults: a round held and
+//! not saved before its proof left could be lost at one end and mixed at the other; and `save`
+//! left a copy of the value in a freed buffer. It also found the second assumption stated for
+//! less than the derivation used. Version 3 answers those: an attempt is opened only on a state
+//! that `save` has handed out; no new round is taken until a session has confirmed after the
+//! last; what the exchange gave is the whole message of the call it enters; and a round's value
+//! is bound to the whole road report. Every attack the reference CAN refuse is a test below.
 //!
 //! `cirislock.rs` rests on no hard problem. THIS FILE DOES. Everything it derives rests on
-//! HMAC-SHA256 and on nothing else, under two assumptions. PRF: under a key nobody else holds,
-//! its output cannot be told from a random function's. DUAL: the same holds when the key is
-//! known and it is the message that is random and secret, the other bytes of that message
-//! being fixed (the "dual PRF" assumption; Backendal, Bellare, Guenther and Scarlata, 2023).
+//! HMAC-SHA256 and on nothing else, under two assumptions.
+//!   PRF: under a 32-byte key nobody else holds, its output cannot be told from a random
+//!     function's.
+//!   DUAL: under 32-byte keys the attacker knows, any number of them, its outputs on ONE message
+//!     that is uniform, secret and of a length the attacker knows cannot be told from random.
+//!     This is HMAC as a dual PRF with keys of one length, the case analysed by Backendal,
+//!     Bellare, Guenther and Scarlata (2023). The secret message stands alone in its call: no
+//!     other byte is in it.
 //! Nothing this file derives is information-theoretic. Only the split of a round is.
 //!
 //! What it states:
@@ -23,9 +30,9 @@
 //!      value by trying the few that follow its own. Nothing is sent that says which.
 //!   4. A ROUND. Two devices that have not met split 32 bytes over several roads (`split` and
 //!      `Joiner` of cirislock.rs, and nothing else of it). Each end takes one share from each
-//!      road. What they join, bound to the round's name, its roads and their two names, is
-//!      their secret once one session has confirmed under it. A later round is confirmed under
-//!      the secret they hold and then mixed into it.
+//!      road. What they join, bound to the round's name, the road report and their two names,
+//!      is their secret once one session has confirmed under it. A later round is confirmed
+//!      under the secret they hold and then mixed into it.
 //!   5. EXCLUSIVE. A function of a road report that says whether any one owner is on two roads.
 //!
 //! Random bytes are an INPUT: this file never makes any. The exchange (a key encapsulation, in
@@ -33,37 +40,47 @@
 //!
 //! THE DERIVATIONS. `H(k, m)` is HMAC-SHA256 with key `k`. `v` is the secret's current value.
 //!   step      v' = H(v, 01)
-//!   mid          = H(v, 03 || kind || len || x)   x: what the exchange gave, or a round's value
+//!   kx           = H(v, 03 || kind)               kind: a session, or a round's confirmation
+//!   mid          = H(kx, x)                       x: what the exchange gave, or a round's value
 //!   prk          = H(mid, 04 || transcript)
 //!   mixed     v' = H(mid, 05)                     only where x is a round's value
 //!   session key  = H(prk, 10)
 //!   proof        = H(prk, 11 || role)
-//!   a round's value = H(H(0, 06 || joined), 07 || context)   0: thirty-two zero bytes
-//! Every message under one key begins with a different byte. No output of one line is the key
-//! of another unless it was derived to be. The secret and `x` meet in ONE call, where the only
-//! other bytes are fixed. Everything an attacker may choose (the transcript, the context)
-//! enters under a key it does not hold.
+//!   a round's value = H(H(C, joined), 07 || context)   C: thirty-two bytes of 06
+//! Under `v`, `mid` and `prk` every message begins with a different byte. Under `kx` and under
+//! `C` there is one message, and it is the secret input alone. No output of one line is the key
+//! of another unless it was derived to be. Everything an attacker may choose (the transcript,
+//! the context) enters under a key it does not hold.
 //!
 //! WHAT THE CALLER MUST DO, and this file cannot check:
-//!   - `x` is the output of an exchange the two devices ran for this attempt, and the exchange
+//!   - `x` is the output of an exchange the two devices ran for this attempt, uniform to
+//!     whoever did not run it (a key encapsulation's shared secret is; a raw Diffie-Hellman
+//!     value is not, and goes through the exchange's own derivation first), and the exchange
 //!     tells each device which device is at the other end;
-//!   - the transcript of an attempt contains bytes each end chose fresh for that attempt, and
-//!     names both devices; the caller picks the secret by the peer it names;
+//!   - the transcript of EVERY attempt, a round's confirmation included, contains random bytes
+//!     each end chose fresh for that attempt, and names both devices; the caller picks the
+//!     secret by the peer it names;
 //!   - the two ends of an attempt take different roles and agree what kind it is (a session,
 //!     or the confirmation of a round); an end that is offered a session opens a session,
 //!     whether or not it holds a round;
 //!   - an attempt is not left open: the caller drops it after a time it sets;
-//!   - a secret's saved state is kept as the secret is, is never copied to a backup, and an
-//!     older one is never loaded;
-//!   - the state is saved when `accept` moves it, before the new proof is sent, and when
-//!     `finish` returns, before the key is used. No condition allows a later save;
+//!   - whenever a secret's state changes, what `save` returns is stored durably before
+//!     anything made under the new state is sent or used: after `trade`, `from_round`,
+//!     `hold_round` and `void_round`; when `accept` has moved it, before the new proof is sent;
+//!     and when `finish` returns, before the key is used. `open` and `open_round` refuse a state
+//!     `save` has not handed out since it changed. Whether it was stored, this file cannot see;
+//!   - a saved state is kept as the secret is, is never copied to a backup, is loaded into one
+//!     live `Secret` at a time, and one older than the newest stored is never loaded: an end
+//!     that loads a state from before it took a round the far end went on to mix in never
+//!     confirms with it again;
 //!   - each share of a round is taken only from the road it was sent on: `RoundJoin::add` is
 //!     told which road a share came by, and the caller knows that from the device that handed
 //!     it over;
-//!   - two devices that hold a secret for each other use no session that did not confirm here.
+//!   - an end that is `proven()` holds no session with that device that did not confirm here.
 //!
-//! WHAT THE REFERENCE DOES NOT DO. It wipes the buffers it allocates. It does not wipe the
-//! copies a compiler leaves on the stack, and it is not constant-time beyond its comparisons.
+//! WHAT THE REFERENCE DOES NOT DO. It wipes the buffers it allocates, and a saved state it
+//! hands out is the caller's to wipe. It does not wipe the copies a compiler leaves on the
+//! stack, and it is not constant-time beyond its comparisons.
 //!
 //!   rustc --edition 2021 -O --test cirislink.rs -o cirislink_tests && ./cirislink_tests
 
@@ -141,10 +158,11 @@ fn same(a: &[u8; 32], b: &[u8; 32]) -> bool { let mut d = 0u8; for i in 0..32 { 
 // ---------------------------------------------------------------- the derivations
 
 const T_STEP: u8 = 0x01;
-const T_MID: u8 = 0x03;
+const T_KX: u8 = 0x03;
 const T_PRK: u8 = 0x04;
 const T_MIXED: u8 = 0x05;
-const T_JOINED: u8 = 0x06;
+/// The public key of the first call of a round's value: thirty-two bytes of 06.
+const K_JOINED: [u8; 32] = [0x06; 32];
 const T_CONTEXT: u8 = 0x07;
 const T_KEY: u8 = 0x10;
 const T_PROOF: u8 = 0x11;
@@ -157,18 +175,21 @@ const KIND_ROUND: u8 = 1;
 /// How many values after its own an end tries. Lost messages put two ends at most one apart
 /// (lean/Link.lean, and tested exhaustively below). The rest is margin and licenses nothing.
 pub const SEARCH: usize = 4;
-/// Proofs an attempt will look at before it closes. Each costs 19 trial values.
+/// Different proofs an attempt will refuse before it closes. Each costs 20 trial values. A
+/// proof it has already refused is refused again at no cost and is not counted, so a network
+/// that repeats an honest proof closes nothing: in one attempt an honest far end makes at most
+/// one proof that does not match.
 pub const MAX_TRIES: u8 = 4;
+/// Bytes of a saved state.
+pub const STATE: usize = 68;
 /// Fewest bytes an exchange may give.
 pub const MIN_X: usize = 32;
 
 fn step(v: &[u8; 32]) -> [u8; 32] { hmac(v, &[T_STEP]) }
-fn mid(v: &[u8; 32], kind: u8, x: &[u8]) -> [u8; 32] {
-    let mut m = vec![T_MID, kind];
-    m.extend_from_slice(&(x.len() as u32).to_be_bytes());
-    m.extend_from_slice(x);
-    let o = hmac(v, &m); wipe(&mut m); o
-}
+/// The key under which what the exchange gave is taken in. The secret keys it; `x` is not in it.
+fn kx(v: &[u8; 32], kind: u8) -> [u8; 32] { hmac(v, &[T_KX, kind]) }
+/// The one call where the secret meets `x`. Its message is `x` and nothing else.
+fn mid(v: &[u8; 32], kind: u8, x: &[u8]) -> [u8; 32] { let mut k = kx(v, kind); let o = hmac(&k, x); wipe(&mut k); o }
 fn prk(mid: &[u8; 32], transcript: &[u8]) -> [u8; 32] {
     let mut m = vec![T_PRK];
     m.extend_from_slice(transcript);
@@ -183,10 +204,9 @@ fn proof_of(p: &[u8; 32], role: Role) -> [u8; 32] { hmac(p, &[T_PROOF, role as u
 
 /// A round's value: what was joined, bound to the round's context. Two ends that joined the
 /// same bytes for different rounds, roads or devices hold different values, and nothing
-/// confirms. `joined` is the message of the first call, never its key.
+/// confirms. `joined` is the whole message of the first call, never its key.
 pub fn round_value(joined: &[u8; 32], context: &[u8]) -> [u8; 32] {
-    let mut m = vec![T_JOINED]; m.extend_from_slice(joined);
-    let mut k = hmac(&[0u8; 32], &m); wipe(&mut m);
+    let mut k = hmac(&K_JOINED, joined);
     let mut c = vec![T_CONTEXT]; c.extend_from_slice(context);
     let o = hmac(&k, &c); wipe(&mut k); o
 }
@@ -210,6 +230,11 @@ pub enum Refusal {
     /// the far end may have mixed the held round; it cannot be dropped before a session has
     /// confirmed on the unmixed value
     Pending,
+    /// the state has changed since it was last handed out by `save`; save it, store it, then open
+    Unsaved,
+    /// a round was mixed in and no session has confirmed since: the far end may not have
+    /// followed yet, and no new round is taken until one has
+    Unsettled,
     /// two different shares for one place
     Conflict,
     /// a share that arrived by one road and names another road's place
@@ -229,8 +254,12 @@ pub struct Secret {
     /// the far end cannot have mixed that round: this end has confirmed a session on the
     /// unmixed value since it last could have sent a proof for the round
     round_clear: bool,
-    /// one session has confirmed under this secret: some device holds the same value
+    /// an attempt has confirmed and finished under this secret: some device holds the same value
     proven: bool,
+    /// no round was mixed in since the last session that confirmed: both ends are on one chain
+    settled: bool,
+    /// the state as it stands was handed out by `save`, or came from `load`
+    saved: std::cell::Cell<bool>,
 }
 impl Drop for Secret { fn drop(&mut self) { wipe(&mut self.value); if let Some(r) = self.round.as_mut() { wipe(r); } } }
 
@@ -245,6 +274,8 @@ pub struct Attempt<'a> {
     prk: [u8; 32],
     confirmed: bool,
     tries: u8,
+    /// the proofs this attempt has refused: the first `tries` are set
+    refused: [[u8; 32]; MAX_TRIES as usize],
 }
 impl Drop for Attempt<'_> { fn drop(&mut self) { wipe(&mut self.prk); wipe(&mut self.x); } }
 
@@ -256,17 +287,19 @@ impl Secret {
         let mut v = [0u8; 32];
         for i in 0..32 { v[i] = mine[i] ^ theirs[i]; }
         if all_zero(&v) { return Err(Refusal::Malformed); }
-        Ok(Secret { value: v, round: None, round_clear: false, proven: false })
+        Ok(Secret { value: v, round: None, round_clear: false, proven: false, settled: true, saved: std::cell::Cell::new(false) })
     }
     /// The value of a FIRST round (`round_value`) between two devices that hold nothing for each
     /// other. It is a secret only once `proven()`. Until then nothing says the far end holds the
-    /// same value. It is USED like any other: every session with that device is opened under it,
-    /// because one lost proof leaves the far end proven and this end not, and the next session
-    /// repairs that. It is never dropped or replaced by this end alone: the far end may have
-    /// proven it. A value that never confirms is ended by the two people, at both ends.
+    /// same value. It is TRIED first in every session with that device, because one lost proof
+    /// leaves the far end proven and this end not, and the next session repairs that. It is
+    /// never dropped or replaced by this end alone: the far end may have proven it. An end that
+    /// is not yet proven guards nothing with it and may still hold a session without it, as it
+    /// did before the round. A value that never confirms is ended by the two people, at both
+    /// ends.
     pub fn from_round(value: [u8; 32]) -> Result<Secret, Refusal> {
         if all_zero(&value) { return Err(Refusal::Malformed); }
-        Ok(Secret { value, round: None, round_clear: false, proven: false })
+        Ok(Secret { value, round: None, round_clear: false, proven: false, settled: true, saved: std::cell::Cell::new(false) })
     }
     /// One session has confirmed under this secret. That says some device holds the same value.
     /// It does not say which: after a first round, whoever was on every road can be that device.
@@ -278,7 +311,8 @@ impl Secret {
     /// the far end's proof has been seen or has matched: it is what lets an end that is behind
     /// catch up.
     pub fn open(&mut self, role: Role, x: &[u8], transcript: &[u8]) -> Result<(Attempt<'_>, [u8; 32]), Refusal> {
-        if x.len() < MIN_X || x.len() > u32::MAX as usize { return Err(Refusal::Malformed); }
+        if x.len() < MIN_X { return Err(Refusal::Malformed); }
+        if !self.saved.get() { return Err(Refusal::Unsaved); }
         Ok(self.start(role, KIND_SESSION, x.to_vec(), transcript))
     }
     /// Start the confirmation of the round held by `hold_round`. The round's value takes the
@@ -286,13 +320,14 @@ impl Secret {
     /// It gives no session key.
     pub fn open_round(&mut self, role: Role, transcript: &[u8]) -> Result<(Attempt<'_>, [u8; 32]), Refusal> {
         let r = self.round.ok_or(Refusal::NoRound)?;
+        if !self.saved.get() { return Err(Refusal::Unsaved); }
         self.round_clear = false;
         Ok(self.start(role, KIND_ROUND, r.to_vec(), transcript))
     }
     fn start(&mut self, role: Role, kind: u8, x: Vec<u8>, transcript: &[u8]) -> (Attempt<'_>, [u8; 32]) {
         let p = prk_under(&self.value, kind, &x, transcript);
         let proof = proof_of(&p, role);
-        (Attempt { s: self, role, kind, transcript: transcript.to_vec(), x, prk: p, confirmed: false, tries: 0 }, proof)
+        (Attempt { s: self, role, kind, transcript: transcript.to_vec(), x, prk: p, confirmed: false, tries: 0, refused: [[0u8; 32]; MAX_TRIES as usize] }, proof)
     }
 
     /// Hold the value of a later round (`round_value`) until both ends have confirmed it. A
@@ -300,7 +335,8 @@ impl Secret {
     pub fn hold_round(&mut self, value: [u8; 32]) -> Result<(), Refusal> {
         if all_zero(&value) { return Err(Refusal::Malformed); }
         if self.round.is_some() { return Err(Refusal::RoundHeld); }
-        self.round = Some(value); self.round_clear = false; Ok(())
+        if !self.settled { return Err(Refusal::Unsettled); }
+        self.round = Some(value); self.round_clear = false; self.saved.set(false); Ok(())
     }
     /// Drop a held round. Refused while the far end may have mixed it: that is, until this end
     /// has confirmed a session on the unmixed value and has opened no confirmation of the round
@@ -310,25 +346,31 @@ impl Secret {
         if self.round.is_none() { return Err(Refusal::NoRound); }
         if !self.round_clear { return Err(Refusal::Pending); }
         if let Some(r) = self.round.as_mut() { wipe(r); }
-        self.round = None; self.round_clear = false; Ok(())
+        self.round = None; self.round_clear = false; self.saved.set(false); Ok(())
     }
     pub fn holds_round(&self) -> bool { self.round.is_some() }
 
-    /// The whole state. It IS the secret: keep it as the secret is kept, and never in a backup.
+    /// The whole durable state, `STATE` bytes. It IS the secret: keep it as the secret is kept,
+    /// never in a backup, and wipe this copy once it is stored. `open` and `open_round` refuse a
+    /// state that has changed since `save` last handed it out. Storing what `save` returns,
+    /// durably, before anything made under the new state is sent, is the caller's.
     pub fn save(&self) -> Vec<u8> {
-        let mut out = vec![2u8, self.proven as u8, self.round.is_some() as u8];
+        let mut out = Vec::with_capacity(STATE);
+        out.extend_from_slice(&[3u8, self.proven as u8, self.round.is_some() as u8, self.settled as u8]);
         out.extend_from_slice(&self.value);
-        out.extend_from_slice(&self.round.unwrap_or([0u8; 32]));
+        let mut r = self.round.unwrap_or([0u8; 32]);
+        out.extend_from_slice(&r); wipe(&mut r);
+        self.saved.set(true);
         out
     }
     pub fn load(b: &[u8]) -> Result<Secret, Refusal> {
-        if b.len() != 67 || b[0] != 2 || b[1] > 1 || b[2] > 1 { return Err(Refusal::Malformed); }
-        let mut value = [0u8; 32]; value.copy_from_slice(&b[3..35]);
-        let mut r = [0u8; 32]; r.copy_from_slice(&b[35..67]);
+        if b.len() != STATE || b[0] != 3 || b[1] > 1 || b[2] > 1 || b[3] > 1 { return Err(Refusal::Malformed); }
+        let mut value = [0u8; 32]; value.copy_from_slice(&b[4..36]);
+        let mut r = [0u8; 32]; r.copy_from_slice(&b[36..68]);
         // an all-zero value is a wiped one, not a secret; a round is held exactly when flagged
         if all_zero(&value) || (b[2] == 1) == all_zero(&r) { return Err(Refusal::Malformed); }
         let round = if b[2] == 1 { Some(r) } else { None };
-        Ok(Secret { value, round, round_clear: false, proven: b[1] == 1 })
+        Ok(Secret { value, round, round_clear: false, proven: b[1] == 1, settled: b[3] == 1, saved: std::cell::Cell::new(true) })
     }
 }
 
@@ -345,12 +387,16 @@ impl Attempt<'_> {
     /// `Ok(None)`: the far end holds this end's value. The attempt is confirmed.
     /// `Ok(Some(proof))`: the far end was ahead. This end HAS MOVED to its value, the attempt is
     ///   confirmed, and `proof` is this end's proof under the new value. Save, then send it.
-    /// `Err(Unconfirmed)`: no match. NOTHING HAS CHANGED. The far end may be behind: it will
-    ///   catch up from this end's proof and send a new one.
+    /// `Err(Unconfirmed)`: no match. NOTHING IN THE SECRET HAS CHANGED. The attempt has counted
+    ///   the proof, unless it had refused the same one before. The far end may be behind: it
+    ///   will catch up from this end's proof and send a new one.
     /// On a confirmed attempt every later call is `Ok(None)` and looks at nothing.
     pub fn accept(&mut self, theirs: &[u8; 32]) -> Result<Option<[u8; 32]>, Refusal> {
         if self.confirmed { return Ok(None); }
         if self.tries >= MAX_TRIES { return Err(Refusal::Closed); }
+        // Nothing this attempt holds changes until a proof matches, so a proof it refused once
+        // it refuses again. Proofs are public; this comparison hides nothing.
+        if self.refused[..self.tries as usize].iter().any(|r| r == theirs) { return Err(Refusal::Unconfirmed); }
         let want = self.role.other();
         let own = same(&proof_of(&self.prk, want), theirs);
         // (value, prk, came by mixing the held round)
@@ -385,10 +431,11 @@ impl Attempt<'_> {
                 self.s.value = value;
                 self.prk = p;
                 self.confirmed = true;
-                if by_round { if let Some(r) = self.s.round.as_mut() { wipe(r); } self.s.round = None; self.s.round_clear = false; }
+                self.s.saved.set(false);
+                if by_round { if let Some(r) = self.s.round.as_mut() { wipe(r); } self.s.round = None; self.s.round_clear = false; self.s.settled = false; }
                 Ok(Some(proof_of(&self.prk, self.role)))
             }
-            None => { self.tries += 1; Err(Refusal::Unconfirmed) }
+            None => { self.refused[self.tries as usize] = *theirs; self.tries += 1; Err(Refusal::Unconfirmed) }
         }
     }
 
@@ -408,6 +455,10 @@ impl Attempt<'_> {
         wipe(&mut self.s.value);
         self.s.value = next;
         self.s.proven = true;
+        self.s.saved.set(false);
+        // A round mixed in leaves this end unsettled until a session confirms on the new chain:
+        // that session's proof from the far end shows it has followed.
+        self.s.settled = self.kind == KIND_SESSION;
         if self.kind == KIND_ROUND { if let Some(r) = self.s.round.as_mut() { wipe(r); } self.s.round = None; }
         // A session confirmed on the unmixed value while a round is held: the far end had not
         // mixed it, and cannot now without a new proof from this end.
@@ -451,17 +502,22 @@ impl RoundJoin {
     }
 }
 
-/// What a round's value is bound to: the round's name, the two devices, and every relay of
-/// every road as the report names them. Two ends that were shown different reports hold
-/// different values.
+/// What a round's value is bound to: the round's name, the two devices, and the whole report:
+/// every relay of every road, and what it says of every hop. Two ends that were shown reports
+/// that differ in anything hold different values. `from` is the device that split the round
+/// and `to` the device it was split for; both ends pass them in that order.
 pub fn round_context(round_id: u64, from: &[u8], to: &[u8], roads: &[Road]) -> Vec<u8> {
-    let mut t = b"ciris-link/2/round".to_vec();
+    let mut t = b"ciris-link/3/round".to_vec();
     t.extend_from_slice(&round_id.to_be_bytes());
     for part in [from, to] { t.extend_from_slice(&(part.len() as u32).to_be_bytes()); t.extend_from_slice(part); }
     t.extend_from_slice(&(roads.len() as u32).to_be_bytes());
     for road in roads {
         t.extend_from_slice(&(road.relays.len() as u32).to_be_bytes());
         for r in &road.relays { t.extend_from_slice(&r.device.to_be_bytes()); t.extend_from_slice(&r.owner.to_be_bytes()); }
+        for flags in [&road.met, &road.shaped] {
+            t.extend_from_slice(&(flags.len() as u32).to_be_bytes());
+            t.extend(flags.iter().map(|f| *f as u8));
+        }
     }
     t
 }
@@ -508,7 +564,9 @@ mod tests {
 
     fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{:02x}", x)).collect() }
     fn bytes(seed: u8) -> [u8; 32] { let mut b = [0u8; 32]; for (i, x) in b.iter_mut().enumerate() { *x = seed.wrapping_mul(31).wrapping_add(i as u8).wrapping_mul(17) ^ seed; } b }
-    fn pair() -> (Secret, Secret) { (Secret::trade(&bytes(1), &bytes(2)).unwrap(), Secret::trade(&bytes(2), &bytes(1)).unwrap()) }
+    /// A caller that stores a state: it takes what `save` gives. (These tests keep it nowhere.)
+    fn store(s: &Secret) { let mut st = s.save(); wipe(&mut st); }
+    fn pair() -> (Secret, Secret) { let (a, b) = (Secret::trade(&bytes(1), &bytes(2)).unwrap(), Secret::trade(&bytes(2), &bytes(1)).unwrap()); store(&a); store(&b); (a, b) }
     /// A pair that has confirmed one session.
     fn proven_pair() -> (Secret, Secret) { let (mut a, mut b) = pair(); run(&mut a, &mut b, false, X, b"first", NONE); (a, b) }
     /// What an exchange gave.
@@ -535,7 +593,14 @@ mod tests {
     /// One handshake in the order of the wire: the responder's proof, then the initiator's, then
     /// the responder's again if it had to catch up or the initiator has not confirmed.
     /// `lost[i]` drops message i. For each end: `None` if it did not confirm, else what `finish` gave.
+    /// Both ends store their state before they open and when `finish` has returned.
     fn run(i: &mut Secret, r: &mut Secret, round: bool, x: &[u8], t: &[u8], lost: [bool; 3]) -> (Out, Out) {
+        store(i); store(r);
+        let out = run_unstored(i, r, round, x, t, lost);
+        store(i); store(r);
+        out
+    }
+    fn run_unstored(i: &mut Secret, r: &mut Secret, round: bool, x: &[u8], t: &[u8], lost: [bool; 3]) -> (Out, Out) {
         let (mut ar, mut pr) = if round { r.open_round(Role::Responder, t).unwrap() } else { r.open(Role::Responder, x, t).unwrap() };
         let (mut ai, mut pi) = if round { i.open_round(Role::Initiator, t).unwrap() } else { i.open(Role::Initiator, x, t).unwrap() };
         if !lost[0] { if let Ok(Some(p)) = ai.accept(&pr) { pi = p; } }
@@ -585,6 +650,7 @@ mod tests {
     fn without_the_secret_no_proof_is_accepted_and_nothing_moves() {
         let (mut a, _) = pair();
         let mut stranger = Secret::trade(&bytes(7), &bytes(8)).unwrap(); // knows the exchange and the transcript, not the secret
+        store(&stranger);
         let v0 = a.value;
         let (_, ps) = stranger.open(Role::Responder, X, b"t").unwrap();
         let (mut aa, _) = a.open(Role::Initiator, X, b"t").unwrap();
@@ -606,6 +672,30 @@ mod tests {
         assert!(run(&mut a, &mut b, false, X, b"t2", NONE).0.is_some());
     }
 
+    /// A network that repeats an honest proof closes nothing. The end that is ahead is given
+    /// the first proof of the end that is behind, which does not match, many times over; the
+    /// proof that matches then confirms. Only DIFFERENT refused proofs are counted.
+    #[test]
+    fn a_repeated_proof_is_refused_once_and_counted_once() {
+        let (mut a, mut b) = pair();
+        run(&mut a, &mut b, false, X, b"t1", [true, false, true]); // b moved on; a did not
+        store(&a); store(&b);
+        let (mut ab, pb) = b.open(Role::Responder, X, b"t2").unwrap();
+        let (mut aa, pa) = a.open(Role::Initiator, X, b"t2").unwrap();
+        for _ in 0..50 { assert_eq!(ab.accept(&pa), Err(Refusal::Unconfirmed)); } // a is behind
+        let pa2 = aa.accept(&pb).unwrap().expect("a catches up and makes a new proof");
+        for _ in 0..50 { assert_eq!(ab.accept(&pa), Err(Refusal::Unconfirmed)); }
+        assert_eq!(ab.accept(&pa2), Ok(None));
+        let (ka, kb) = (aa.finish().unwrap(), ab.finish().unwrap());
+        assert!(ka.is_some() && ka == kb);
+        // different bad proofs are still counted, repeats among them or not
+        store(&a);
+        let (mut aa, _) = a.open(Role::Initiator, X, b"t3").unwrap();
+        for i in 0..MAX_TRIES - 1 { for _ in 0..3 { assert_eq!(aa.accept(&bytes(100 + i)), Err(Refusal::Unconfirmed)); } }
+        assert_eq!(aa.accept(&bytes(200)), Err(Refusal::Unconfirmed));
+        assert_eq!(aa.accept(&bytes(100)), Err(Refusal::Closed));
+    }
+
     #[test]
     fn a_proof_cannot_be_sent_back_replayed_or_moved_to_another_attempt() {
         let (mut a, mut b) = proven_pair();
@@ -625,6 +715,7 @@ mod tests {
         drop(aa);
         // b's proof for a session whose exchange gave the round's value, offered as the round's proof
         a.hold_round(bytes(5)).unwrap(); b.hold_round(bytes(5)).unwrap();
+        store(&a); store(&b);
         let (_, pb) = b.open(Role::Responder, &bytes(5), b"t").unwrap();
         let (mut aa, _) = a.open_round(Role::Initiator, b"t").unwrap();
         assert_eq!(aa.accept(&pb), Err(Refusal::Unconfirmed));
@@ -684,7 +775,7 @@ mod tests {
     }
 
     /// Every pattern of lost messages over a run of handshakes, with the roles fixed and with the
-    /// roles swapped at each one. After any of them, one handshake with nothing lost confirms at
+    /// roles swapped at every other one. After any of them, one handshake with nothing lost confirms at
     /// both ends with one key, and the two ends hold one value. Two ends that both confirmed
     /// always hold the same key. (For any number of handshakes: lean/Link.lean.)
     #[test]
@@ -723,8 +814,10 @@ mod tests {
         assert_ne!(proof_of(&p, Role::Initiator), proof_of(&p, Role::Responder));
         // a session whose exchange value equals a round's value is not that round's confirmation
         assert_ne!(mid(&v, KIND_SESSION, &bytes(2)), mid(&v, KIND_ROUND, &bytes(2)));
-        // the length of the exchange is part of the input, so bytes cannot slide into the next field
+        // what the exchange gave is the whole message of its call, so nothing stands beside it
         assert_ne!(mid(&v, KIND_SESSION, b"ab"), mid(&v, KIND_SESSION, b"a"));
+        assert_ne!(kx(&v, KIND_SESSION), step(&v));
+        assert_ne!(kx(&v, KIND_SESSION), kx(&v, KIND_ROUND));
         // and the transcript is under another key, so nothing slides between it and the exchange
         assert_ne!(prk(&mid(&v, KIND_SESSION, b"ab"), b"c"), prk(&mid(&v, KIND_SESSION, b"a"), b"bc"));
         // a round's value depends on what was joined and on its context
@@ -864,6 +957,13 @@ mod tests {
             let (ka, kb) = run(&mut a, &mut b, false, X, b"t", NONE);
             assert!(ka.is_none() && kb.is_none());
         }
+        // a report that differs in anything gives another value: one hop not met, one not shaped,
+        // the two devices in the other order
+        let mut unmet = three_roads(); unmet[0].met[1] = false;
+        let mut unshaped = three_roads(); unshaped[1].shaped[0] = false;
+        for ctx_b in [round_context(7, b"A", b"B", &unmet), round_context(7, b"A", b"B", &unshaped), round_context(7, b"B", b"A", &three_roads())] {
+            assert_ne!(round_value(&joined, &ctx), round_value(&joined, &ctx_b));
+        }
         // a second, different share for one road voids the round
         let mut j = RoundJoin::new(7, 3).unwrap();
         j.add(0, &shares[0]).unwrap();
@@ -929,12 +1029,18 @@ mod tests {
         let (ka, kb) = run(&mut a2, &mut b, true, b"", b"r", NONE);
         assert!(ka.is_some() && ka == kb);
         let good = a2.save();
-        assert_eq!(good.len(), 67);
-        assert!(Secret::load(&good[..66]).is_err());
-        let mut bad = good.clone(); bad[0] = 1; assert!(Secret::load(&bad).is_err());
+        assert_eq!(good.len(), STATE);
+        assert!(Secret::load(&good[..STATE - 1]).is_err());
+        let mut bad = good.clone(); bad[0] = 2; assert!(Secret::load(&bad).is_err());
         let mut bad = good.clone(); bad[40] = 1; assert!(Secret::load(&bad).is_err()); // a round with no flag
         let mut bad = good.clone(); bad[2] = 1; assert!(Secret::load(&bad).is_err()); // a flag with no round
-        let mut bad = good.clone(); for x in bad[3..35].iter_mut() { *x = 0; } assert!(Secret::load(&bad).is_err());
+        let mut bad = good.clone(); bad[3] = 2; assert!(Secret::load(&bad).is_err());
+        let mut bad = good.clone(); for x in bad[4..36].iter_mut() { *x = 0; } assert!(Secret::load(&bad).is_err());
+        // the round was mixed and no session has confirmed since: no new round yet, and a loaded
+        // state remembers that
+        assert_eq!(b.hold_round(bytes(6)), Err(Refusal::Unsettled));
+        assert_eq!(Secret::load(&good).unwrap().hold_round(bytes(6)), Err(Refusal::Unsettled));
+        run(&mut a2, &mut b, false, X, b"t", NONE);
         assert_eq!(b.hold_round(bytes(6)), Ok(())); assert_eq!(b.hold_round(bytes(7)), Err(Refusal::RoundHeld));
     }
 
@@ -968,5 +1074,95 @@ mod tests {
         assert_eq!(a.void_round(), Ok(())); assert_eq!(b.void_round(), Ok(()));
         let (ka, kb) = run(&mut a, &mut b, false, X, b"t2", NONE);
         assert!(ka.is_some() && ka == kb);
+    }
+
+    // ---- the second blind review
+
+    #[test]
+    fn a_state_that_changed_is_saved_before_anything_opens_on_it() {
+        // Version 2 named two moments to save. A round held and not saved, a proof sent, a stop
+        // and a load: the far end had mixed a round this end no longer held.
+        let (mut a, mut b) = (Secret::trade(&bytes(1), &bytes(2)).unwrap(), Secret::trade(&bytes(2), &bytes(1)).unwrap());
+        assert!(matches!(a.open(Role::Initiator, X, b"t"), Err(Refusal::Unsaved)));
+        store(&a); store(&b);
+        run_unstored(&mut a, &mut b, false, X, b"t0", NONE);
+        assert!(matches!(a.open(Role::Initiator, X, b"t"), Err(Refusal::Unsaved))); // `finish` moved it
+        store(&a); store(&b);
+        a.hold_round(bytes(5)).unwrap(); b.hold_round(bytes(5)).unwrap();
+        assert!(matches!(a.open_round(Role::Initiator, b"r"), Err(Refusal::Unsaved)));
+        assert!(matches!(a.open(Role::Initiator, X, b"t"), Err(Refusal::Unsaved)));
+        let kept = a.save(); store(&b);
+        // a's proof for the round arrives, b mixes; b's is lost; a stops and loads what it kept
+        let (ka, kb) = run_unstored(&mut b, &mut a, true, b"", b"r1", [false, true, true]);
+        assert!(ka.is_some() && kb.is_none());
+        let mut a = Secret::load(&kept).unwrap();
+        assert!(a.holds_round());
+        let (ka, kb) = run(&mut a, &mut b, false, X, b"t1", NONE);
+        assert!(ka.is_some() && ka == kb);
+        assert_eq!(a.value, b.value);
+        // an end that `accept` moved hands its state out before it goes on
+        let (mut a, mut b) = pair();
+        run(&mut a, &mut b, false, X, b"t1", [false, true, true]); // a is one ahead
+        let (_, pa) = a.open(Role::Initiator, X, b"t2").unwrap();
+        let (mut ab, _) = b.open(Role::Responder, X, b"t2").unwrap();
+        assert!(matches!(ab.accept(&pa), Ok(Some(_))));
+        drop(ab);
+        assert!(matches!(b.open(Role::Responder, X, b"t3"), Err(Refusal::Unsaved)));
+        store(&b);
+        assert!(b.open(Role::Responder, X, b"t3").is_ok());
+        // dropping a round changes the state too
+        let (mut a, mut b) = proven_pair();
+        a.hold_round(bytes(5)).unwrap(); b.hold_round(bytes(5)).unwrap();
+        run(&mut a, &mut b, false, X, b"t", NONE);
+        a.void_round().unwrap();
+        assert!(matches!(a.open(Role::Initiator, X, b"t"), Err(Refusal::Unsaved)));
+    }
+
+    /// Two rounds, one after the other, with every pattern of lost messages over the first
+    /// round's confirmation, a session, the second round's confirmation and another session.
+    /// Each end takes the second round as soon as it may. A last run with nothing lost always
+    /// brings the two ends to one value and one key, and neither holds a round the other lacks.
+    #[test]
+    fn no_new_round_is_taken_until_a_session_has_confirmed_after_the_last() {
+        let (mut a, mut b) = proven_pair();
+        a.hold_round(bytes(5)).unwrap(); b.hold_round(bytes(5)).unwrap();
+        run(&mut a, &mut b, true, b"", b"r1", [false, true, true]); // a mixed alone
+        assert_eq!(a.hold_round(bytes(6)), Err(Refusal::Unsettled));
+        assert_eq!(b.hold_round(bytes(6)), Err(Refusal::RoundHeld));
+        run(&mut a, &mut b, false, X, b"t", NONE);
+        assert_eq!(a.hold_round(bytes(6)), Ok(())); assert_eq!(b.hold_round(bytes(6)), Ok(()));
+
+        for swap in [false, true] {
+            for pattern in 0..(1u32 << 12) {
+                let (mut a, mut b) = proven_pair();
+                a.hold_round(bytes(5)).unwrap(); b.hold_round(bytes(5)).unwrap();
+                let l = |h: u32| { let bits = (pattern >> (3 * h)) & 7; [bits & 1 != 0, bits & 2 != 0, bits & 4 != 0] };
+                // the second round's value has reached both ends; each takes it once, when it may
+                let (mut ta, mut tb) = (false, false);
+                run(&mut a, &mut b, true, b"", b"r1", l(0));
+                for (h, round, t) in [(1u32, false, b"t1"), (2, true, b"r2"), (3, false, b"t2")] {
+                    if !ta { ta = a.hold_round(bytes(6)).is_ok(); }
+                    if !tb { tb = b.hold_round(bytes(6)).is_ok(); }
+                    if round && !(a.holds_round() && b.holds_round()) { continue; }
+                    if swap { run(&mut b, &mut a, round, X, t, l(h)); } else { run(&mut a, &mut b, round, X, t, l(h)); }
+                }
+                let (ka, kb) = run(&mut a, &mut b, false, X, b"last", NONE);
+                assert!(ka.is_some() && ka == kb, "pattern {pattern} swap {swap}");
+                assert_eq!(a.value, b.value, "pattern {pattern} swap {swap}");
+                // after a session with nothing lost the two ends stand alike: each may take the
+                // second round or neither may, and what they hold confirms and goes in at both
+                if !ta { ta = a.hold_round(bytes(6)).is_ok(); }
+                if !tb { tb = b.hold_round(bytes(6)).is_ok(); }
+                assert_eq!(ta, tb, "pattern {pattern} swap {swap}");
+                assert_eq!(a.holds_round(), b.holds_round(), "pattern {pattern} swap {swap}");
+                if a.holds_round() {
+                    assert_eq!(run(&mut a, &mut b, true, b"", b"r-last", NONE), (Some(None), Some(None)), "pattern {pattern} swap {swap}");
+                }
+                let (ka, kb) = run(&mut a, &mut b, false, X, b"last2", NONE);
+                assert!(ka.is_some() && ka == kb, "pattern {pattern} swap {swap}");
+                assert_eq!(a.value, b.value, "pattern {pattern} swap {swap}");
+                assert!(!a.holds_round() && !b.holds_round(), "pattern {pattern} swap {swap}");
+            }
+        }
     }
 }

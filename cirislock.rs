@@ -1,4 +1,4 @@
-//! CIRISLock, reference, version 7. Standard library only. No hash, no key exchange, no signature.
+//! CIRISLock, reference, version 8. Standard library only. No hash, no key exchange, no signature.
 //!
 //! Version 1 let a message choose where its authenticator key was read from (reports/ATTACK_REPORT_1.md).
 //! Version 2 fixed that and was broken again (reports/ATTACK_REPORT_2.md): its tag covered the ciphertext,
@@ -30,13 +30,20 @@
 //! Version 7 answers them: the check is stated as what it is, a guard against accidents, and
 //! has no empty key; a growth round has its own stamp (`SendPad::stamp_round`), which no call
 //! makes over bytes of the caller's choosing, and a growth joiner gives its pad no other way.
+//! A seventh review (reports/ATTACK_REPORT_7.md) found no break and no fault, and two places
+//! where the page said more than was so. The end that made a round's stamp took the round's pad
+//! from the shares it held, wherever they had come from: only the end that checked the stamp
+//! was protected. And the print's argument, as written, handed the changer the far print.
+//! Version 8 answers them: a growth round is made, split and stamped in one call
+//! (`SendPad::split_round`) by the end that drew the new pad, so the stamping end takes no pad
+//! from a road; and the print's argument is written again for what the changer sees.
 //! Every attack the reference CAN refuse is a test below. Five cannot be refused by any code
 //! here and are conditions instead: random strings that are not random; a state loaded from an
 //! older save; a stored state that someone else can write; storage that keeps what was wiped;
 //! and a first pad whose every place was filled by someone else.
 //!
 //! Operations: `split`, `Joiner::{new, growth, add, take, take_stamped}`, `pads`,
-//! `SendPad::{confirm, seal, stamp, stamp_round, close, save, load}`,
+//! `SendPad::{confirm, seal, stamp, split_round, close, save, load}`,
 //! `RecvPad::{open, check, save, load}`.
 //! Everything is XOR, arithmetic modulo the prime 2^61 - 1, and, for the print alone,
 //! multiplication in the field of 2^128 elements.
@@ -76,28 +83,54 @@
 //! else. All the rest of the pad, used or not, is cut into 16-byte blocks D_1..D_b (a short
 //! block, if any, first). The print is
 //!     D_1 * K^(b+1) + D_2 * K^b + ... + D_b * K^2 + W * K.
-//! Write Q for the part without W, so the print is p = Q(K) + W * K. It travels sealed. Let
-//! the far pad be the near pad plus a difference (k, w, E) that is not all zero, and let c be
-//! any value the changer names: by adding c to the sealed print on its way it can make the far
-//! end compare its own print with p + c. The far end confirms only if the two prints differ by
-//! exactly c. Give the changer more than it has: every byte of the pad but K and W, and p too.
-//! For each K that is not zero exactly one W gives p, so what it sees leaves K uniform over
-//! the nonzero values (p = 0 or K = 0 has probability below 2^-126 and is counted as a loss).
-//!   - k = 0: with K fixed the print is linear in (W, D), so the difference of the prints is
-//!     the print of (w, E) alone: a polynomial in K, not zero, with no constant term and degree
-//!     at most b + 1. It equals c for at most b + 1 values of K.
-//!   - k not 0: put W = (p + Q(K)) / K into the difference and multiply by K. The result is a
-//!     polynomial in K of degree at most b + 2 whose constant term is p * k, which is not zero.
-//!     The difference equals c for at most b + 2 values of K.
-//! So when two pads have one length (the joiner fixes it before it takes a share) and differ in
-//! ANY bit, an end confirms the far pad with probability at most (b + 7) / 2^128: below 2^-111
-//! for a pad of 1 MiB and below 2^-101 at the cap, whatever the changer's computing. The first
-//! print that opens at an end decides for good, so later tries add nothing. This needs K and W
-//! to be uniform, unseen by whoever chose the difference and by whoever names c, and used for
-//! nothing but the print. It does not rest on the tag or the mask of the message that carries
-//! the print. (A stored state's check is keyed by p, which this argument has already given
-//! away.) An end that never opens the far print at all, because its key slots differ, never
-//! confirms either: it counts forgeries and closes at the limit.
+//! Write Q for the part without W, so the print is p = Q(K) + W * K, and write p' for the far
+//! end's print of the far pad. Let the far pad be the near pad plus a difference (k, w, E) that
+//! is not all zero. The prints travel sealed, and until an end has confirmed, nothing else made
+//! from the pad travels at all. Take a changed sealed print at its worst: the changer adds any
+//! value c it likes to a sealed print on its way, and the end that opens it confirms exactly
+//! when p' = p + c. Write d = p + p'; the changer has to name c = d.
+//!   WHAT THE CHANGER HAS. It chose the difference before it saw anything made from the pad:
+//! the shares it saw are fewer than all, and say nothing. Before it names c it sees the sealed
+//! prints of both ends, each as often as it was sent. A sealed print is a print plus 16 mask
+//! bytes used for nothing else, and a tag under a key slot used for nothing else. For any K
+//! but zero, as W runs over every value so does p, whatever the rest of the pad: so K, p and
+//! the rest of the pad are independent and uniform. Call a tag's WEIGHT the chance that a
+//! given tag is seen over given data: with the slot uniform and unseen it lies between 2^-122
+//! and 2^-122 * (1 + 9 / 2^61)^2 whatever the data (46 bytes: 7 blocks, so each half is a
+//! polynomial of degree 8 in r), because s has weight 2^-61 everywhere and twice that at zero,
+//! and at most 8 values of r put s there, which count as 9 when zero is among them.
+//!   - k = 0: with K fixed the print is linear in (W, D), so d is the print of (w, E) alone: a
+//!     polynomial in K, not zero, with no constant term and degree at most b + 1, and nothing
+//!     else. Given K, each sealed print's body is uniform, by its own mask bytes, and each tag
+//!     has its weight: so what the changer sees is as likely under one K as under another, to
+//!     within the tags' weights, and K stays uniform to within (1 + 9 / 2^61)^(2t) after t
+//!     sealed prints. d = c for at most b + 1 values of K.
+//!   - k not 0: put W = (p + Q(K)) / K into d. Every block D_i of the pad then enters d
+//!     linearly, with a factor that depends on K alone; for the pad's last block, which stands
+//!     at K^2, the factor is k * (K + k), not zero unless K = k. The last block is the pad's
+//!     last 16 bytes, at the end of the B-to-A mask. No sealed print uses it: a print takes one key slot and 16 mask bytes,
+//!     and a direction has 224 mask bytes for each slot. Fix K, neither 0 nor k, and fix p and
+//!     every pad byte that is neither the last block nor the mask of a sealed print. Then the
+//!     bodies the changer sees, and d, are together a one-to-one image of those masks and the
+//!     last block: a near body gives its mask as body + p, a far body gives its mask as
+//!     body + p + d, and d then gives the last block. So d is uniform and independent of every
+//!     body, of p and of every key slot. A far tag is over p + d, and tags have their weights
+//!     whatever the data. The changer names d with probability at most
+//!     (1 + 9 / 2^61)^(2t) / 2^128, and K is 0 or k with probability 2 / 2^128.
+//! A direction of a pad at the cap has under 2^22 key slots, so t is below 2^23 and the tags'
+//! weights move either case by less than one part in 2^30. So when two pads have one length
+//! (the joiner fixes it before it takes a share) and differ in ANY bit, an end confirms the far
+//! pad with probability at most (b + 7) / 2^128: below 2^-111 for a pad of 1 MiB and below
+//! 2^-101 at the cap, whatever the changer's computing. The first print that opens at an end
+//! decides for good, so later tries add nothing. This needs the whole pad to be uniform and
+//! unseen by whoever chose the difference and by whoever names c; K and W to be used for
+//! nothing but the print; and the mask bytes and key slot of each sealed print to be used for
+//! nothing else. It does not rest on what a tag proves: a changed sealed print is counted as
+//! opened. It DOES rest on the masks and the key slots hiding the prints. Someone who held the
+//! mask of one sealed print from each end would read both prints and name their difference.
+//! (A stored state's check is keyed by p. It never travels: it is in the store, which this
+//! argument does not reach.) An end that never opens the far print at all, because its key
+//! slots differ, never confirms either: it counts forgeries and closes at the limit.
 
 /// The prime 2^61 - 1.
 const P: u128 = (1u128 << 61) - 1;
@@ -134,11 +167,13 @@ pub enum Refusal {
     Replayed,
     /// the authenticator does not match (also returned for a counter or offset out of range)
     Forged,
-    /// the bytes do not have the shape of a message, or a saved state is not well formed
+    /// the bytes do not have the shape of a message, a share or a round; a message to seal is
+    /// empty; or a saved state is not well formed
     Malformed,
     /// for another pad or the other direction
     NotForThisPad,
-    /// too many forged messages were received; the pad is closed
+    /// this half of the pad is closed for good: too many forged messages were received, this
+    /// end's own receiver closed or met a different print, or the caller closed it
     Closed,
     /// two different shares for one place, a joiner whose pad was already taken, or two ends
     /// whose pads are not the same
@@ -151,6 +186,9 @@ pub enum Refusal {
     Damaged,
     /// a first pad is taken with `take`; a growth round's pad only with its stamp
     WrongTake,
+    /// a pad whose print would key an empty check for its stored state (about one pad in
+    /// 2^59). Nothing is wrong with the bytes offered: make the round again with a new pad
+    Unfit,
 }
 
 fn wipe(b: &mut [u8]) { for x in b.iter_mut() { *x = 0; } std::hint::black_box(&b); }
@@ -190,6 +228,16 @@ pub fn split(pad_id: u64, secret: &[u8], random: &[Vec<u8>]) -> Result<Vec<Share
     Ok(out)
 }
 
+/// What a growth round's stamp covers: the round's name, count and length, then every share in
+/// place order.
+fn round_bytes_of<'a>(pad_id: u64, n: u16, len: usize, shares: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
+    let mut v = Vec::with_capacity(ROUND_HEAD + n as usize * len);
+    v.extend_from_slice(&pad_id.to_le_bytes()); v.extend_from_slice(&n.to_le_bytes());
+    v.extend_from_slice(&(len as u64).to_le_bytes());
+    for h in shares { v.extend_from_slice(h); }
+    v
+}
+
 /// Collects the shares of ONE pad: at most one share per index. The same share twice changes
 /// nothing. Two DIFFERENT shares for one index poison the joiner for good, whichever came first,
 /// so the outcome does not depend on the order in which shares arrive BEFORE `take`: the round
@@ -204,9 +252,12 @@ impl Joiner {
         if n < 2 { return Err(Refusal::Malformed); }
         Ok(Joiner { pad_id, n, len, held: vec![None; n as usize], poisoned: false, growth: false })
     }
-    /// A joiner for a GROWTH round, under a pad already held. Its pad is given only together
-    /// with the round's stamp: to the end that makes the stamp by `SendPad::stamp_round`, and to
-    /// the end that checks it by `take_stamped`. `take` refuses.
+    /// A joiner for a GROWTH round, under a pad already held: for the end that did NOT make
+    /// the round. Its pad is given only by `take_stamped`, with the round's stamp; `take`
+    /// refuses. The end that made the round needs no joiner: it drew the new pad itself
+    /// (`SendPad::split_round`). Whether a round is a first one or a growth round is the
+    /// caller's to say and nothing here can tell: a caller that builds a first pad's joiner for
+    /// a growth round gets a first pad, as good as its roads and no better.
     pub fn growth(pad_id: u64, n: u16, len: usize) -> Result<Self, Refusal> {
         Self::new(pad_id, n, len).map(|mut j| { j.growth = true; j })
     }
@@ -224,22 +275,21 @@ impl Joiner {
     pub fn ready(&self) -> bool { !self.poisoned && self.held.iter().all(|h| h.is_some()) }
     /// Every share in place order, with the pad's name and count: what a growth round's stamp
     /// covers. It holds every share, and so the whole pad. It NEVER travels and is never handed
-    /// out: each end computes it from the shares it holds, and only the stamp travels.
-    /// `ROUND_HEAD` bytes longer than the shares together.
+    /// out: the end that made the round computes it from the shares it made, the other end from
+    /// the shares it holds, and only the stamp travels. `ROUND_HEAD` bytes longer than the
+    /// shares together.
     fn round_bytes(&self) -> Result<Vec<u8>, Refusal> {
         if self.poisoned { return Err(Refusal::Conflict); }
         if !self.ready() { return Err(Refusal::NotReady); }
-        let mut v = Vec::with_capacity(ROUND_HEAD + self.n as usize * self.len);
-        v.extend_from_slice(&self.pad_id.to_le_bytes()); v.extend_from_slice(&self.n.to_le_bytes());
-        v.extend_from_slice(&(self.len as u64).to_le_bytes());
-        for h in self.held.iter().flatten() { v.extend_from_slice(h); }
-        Ok(v)
+        Ok(round_bytes_of(self.pad_id, self.n, self.len, self.held.iter().flatten().map(|h| h.as_slice())))
     }
     /// A growth round's pad, taken only if `stamp` is the far end's round stamp over this
     /// joiner's shares. An ordinary stamp is not one, whatever data it was made over. A stamp
-    /// that does not match is counted by `recv` like any forgery and nothing is taken. The stamp
-    /// is a message in the far end's order: if `recv` has opened a later message, the stamp is
-    /// late, the round is lost and is run again.
+    /// that does not match is counted by `recv` like any forgery and nothing is taken: so a
+    /// share that someone else put on a road costs the old pad one counted failure if the stamp
+    /// is tried against it. The stamp is a message in the far end's order: if `recv` has opened
+    /// a later message, the stamp is late, the round is lost and is run again. This end keeps
+    /// the role it has under the old pad when it cuts the new one (`pads`).
     pub fn take_stamped(&mut self, recv: &mut RecvPad, stamp: &[u8]) -> Result<Vec<u8>, Refusal> {
         if !self.growth { return Err(Refusal::WrongTake); }
         let mut rb = self.round_bytes()?;
@@ -359,7 +409,7 @@ pub fn pads(pad_id: u64, role: Role, mut joined: Vec<u8>) -> Result<(SendPad, Re
     let k = slots * KEY;
     let print = print_of(&joined[..KEY], &joined[KEY..]);
     // A print that would key no check for a stored state (below 2^-59): the round is run again.
-    if !check_key_ok(&print) { wipe(&mut joined); return Err(Refusal::Malformed); }
+    if !check_key_ok(&print) { wipe(&mut joined); return Err(Refusal::Unfit); }
     let (ab, ba) = (joined[KEY..KEY + half].to_vec(), joined[KEY + half..KEY + 2 * half].to_vec());
     wipe(&mut joined);
     let mk_s = |d: u8, h: &[u8]| SendPad { pad_id, dir: d, print, keys: h[..k].to_vec(), mask: h[k..].to_vec(), next_i: 0, next_mask: 0, confirm_sent: false, closed: false };
@@ -398,8 +448,8 @@ fn get<'a>(b: &'a [u8], at: &mut usize) -> Result<&'a [u8], Refusal> {
 /// one save and some from another, or which storage damaged, fails it but for a chance of about
 /// (bytes / 7 / 2^61)^2. It is NO defence against anyone who can write the store, able to read
 /// it or not: the print is stored in the state, and such a writer can put a whole state of its
-/// own making, check and all, in its place. The print is given away in the print's own
-/// argument, so this use costs that argument nothing.
+/// own making, check and all, in its place. The check stays in the store and never
+/// travels, so the print's own argument, which is about what travels, is not touched by it.
 fn state_check(print: &[u8], body: &[u8]) -> [u8; TAG] {
     let mut key = [0u8; KEY];
     key[..8].copy_from_slice(&print[..8]); key[16..24].copy_from_slice(&print[8..16]);
@@ -472,7 +522,9 @@ impl SendPad {
         Ok(out)
     }
 
-    /// The pad's print, sealed. Send it before anything else; it may be sent again at any time.
+    /// The pad's print, sealed. Send it before anything else. It may be sent again at any time,
+    /// at the cost of a key slot and 16 mask bytes each time; the far end takes the first that
+    /// opens and a later one changes nothing.
     pub fn confirm(&mut self) -> Result<Vec<u8>, Refusal> {
         let p = self.print; let out = self.emit(CONFIRM, &p, true)?; self.confirm_sent = true; Ok(out)
     }
@@ -494,8 +546,10 @@ impl SendPad {
         Ok(())
     }
     /// Seal: one mask byte per message byte, and one key slot. Layout: header | ciphertext | tag.
-    /// `far` is this end's own receiver for the same pad.
+    /// `far` is this end's own receiver for the same pad. A message has at least one byte: an
+    /// empty one is refused, so what opens empty at the far end is its print and nothing else.
     pub fn seal(&mut self, far: &RecvPad, message: &[u8]) -> Result<Vec<u8>, Refusal> {
+        if message.is_empty() { return Err(Refusal::Malformed); }
         self.may_send(far)?;
         self.emit(SEALED, message, true)
     }
@@ -505,20 +559,34 @@ impl SendPad {
         self.may_send(far)?;
         self.emit(STAMP, public, false)
     }
-    /// The ONE stamp that admits a growth round, over every share `round` holds, and this end's
-    /// copy of the round's pad. The far end checks it against the shares it holds before it
-    /// takes the pad (`Joiner::take_stamped`), so the shares may arrive in any order. The stamp
-    /// is a message in this end's order: send nothing after it that the far end might open
-    /// before every share has arrived, or the stamp arrives late and the round is lost.
-    /// Costs one key slot and no mask. Returns (stamp, pad); on a refusal nothing is taken.
-    pub fn stamp_round(&mut self, far: &RecvPad, round: &mut Joiner) -> Result<(Vec<u8>, Vec<u8>), Refusal> {
-        if !round.growth { return Err(Refusal::WrongTake); }
+    /// Make a growth round: the shares of a new pad AND the one stamp that admits them, in one
+    /// call, at the end that drew the new pad. `secret` is the new pad and `random` is as for
+    /// `split`; `pad_id` is the new pad's name, which must be one never used between these two
+    /// ends. The stamp covers the round's name, count and length and every share, and no other
+    /// call makes one: so the end that stamps a round holds that round's pad before any share
+    /// leaves, and takes nothing from a road. Send share i by road i and the stamp after them.
+    /// The far end checks the stamp against the shares it holds before it takes the pad
+    /// (`Joiner::take_stamped`), so the shares may arrive in any order. The stamp is a message
+    /// in this end's order: send nothing after it that the far end might open before every
+    /// share has arrived, or the stamp arrives late and the round is lost. Costs one key slot
+    /// and no mask. On a refusal nothing is spent and no share is made. The shares together are
+    /// the new pad: they are the caller's to wipe once sent, as `secret` is once `pads` has it.
+    /// This end keeps the role it has under the old pad when it cuts the new one.
+    pub fn split_round(&mut self, far: &RecvPad, pad_id: u64, secret: &[u8], random: &[Vec<u8>]) -> Result<(Vec<Share>, Vec<u8>), Refusal> {
         self.may_send(far)?;
-        let mut rb = round.round_bytes()?;
+        let n = random.len() + 1;
+        if pad_id == self.pad_id || secret.len() < MIN_PAD || n > u16::MAX as usize
+            || secret.len().checked_mul(n).map_or(true, |all| all > MAX_LEN - ROUND_HEAD) { return Err(Refusal::Malformed); }
+        if !check_key_ok(&print_of(&secret[..KEY], &secret[KEY..])) { return Err(Refusal::Unfit); }
+        if self.messages_left() == 0 { return Err(Refusal::PadSpent); }
+        let mut shares = split(pad_id, secret, random)?;
+        let mut rb = round_bytes_of(pad_id, n as u16, secret.len(), shares.iter().map(|x| x.bytes.as_slice()));
         let st = self.emit(ROUND, &rb, false);
         wipe(&mut rb);
-        let st = st?;
-        Ok((st, round.take_inner()?))
+        match st {
+            Ok(st) => Ok((shares, st)),
+            Err(e) => { for x in shares.iter_mut() { wipe(&mut x.bytes); } Err(e) }
+        }
     }
 }
 
@@ -590,7 +658,8 @@ impl RecvPad {
         spend(&mut self.keys[ko..ko + KEY], mask_end);
     }
 
-    /// Open a sealed message or a confirmation. A confirmation returns an empty message.
+    /// Open a sealed message or a confirmation. A confirmation returns an empty message, and
+    /// nothing else does: a sealed message has at least one byte.
     /// The plaintext is recovered into a scratch buffer and released only if the tag over the
     /// header and that plaintext matches. A refusal spends no key slot and no mask byte; one that
     /// did tag work is counted, and the one that reaches the limit wipes the pad. The plaintext
@@ -599,7 +668,7 @@ impl RecvPad {
         if sealed.len() < HEAD + TAG { return Err(Refusal::Malformed); }
         let body_len = sealed.len() - HEAD - TAG;
         let (kind, i, ko, mo, used) = self.admit(&sealed[..HEAD], body_len)?;
-        if kind == STAMP || kind == ROUND { return Err(Refusal::Malformed); }
+        if kind == STAMP || kind == ROUND || (kind == SEALED && body_len == 0) { return Err(Refusal::Malformed); }
         if kind == SEALED && !self.confirmed { return Err(Refusal::Unconfirmed); }
         let mut tagged = sealed[..HEAD].to_vec();
         tagged.extend(sealed[HEAD..HEAD + used].iter().zip(&self.mask[mo..mo + used]).map(|(c, x)| c ^ x));
@@ -741,7 +810,7 @@ mod tests {
     #[test]
     fn seal_then_open_both_ways() {
         let ((mut a_s, mut a_r), (mut b_s, mut b_r)) = pair(7, 16384);
-        for msg in [&b""[..], b"x", b"rotate the key", &stream(9, 1000)[..]] {
+        for msg in [&b"x"[..], b"rotate the key", &stream(9, 1000)[..]] {
             assert_eq!(b_r.open(&a_s.seal(&a_r, msg).unwrap()).unwrap(), msg);
             assert_eq!(a_r.open(&b_s.seal(&b_r, msg).unwrap()).unwrap(), msg);
         }
@@ -980,28 +1049,26 @@ mod tests {
     #[test]
     fn a_growth_round_is_order_free_and_bound_to_its_places() {
         let ((mut a_s, a_r), (_, mut b_r)) = pair(53, 8192);
-        let fresh = stream(60, 300);
-        let sh = split(500, &fresh, &[stream(61, 300), stream(62, 300)]).unwrap();
-        let mut ja = Joiner::growth(500, 3, 300).unwrap(); for x in &sh { ja.add(x).unwrap(); }
-        let (st, mine) = a_s.stamp_round(&a_r, &mut ja).unwrap();
-        assert_eq!(mine, fresh);
+        let fresh = stream(60, 1056);
+        let (sh, st) = a_s.split_round(&a_r, 500, &fresh, &[stream(61, 1056), stream(62, 1056)]).unwrap();
+        assert_eq!(sh, split(500, &fresh, &[stream(61, 1056), stream(62, 1056)]).unwrap());
         for order in [[2usize, 0, 1], [1, 2, 0]] {
-            let mut jb = Joiner::growth(500, 3, 300).unwrap();
+            let mut jb = Joiner::growth(500, 3, 1056).unwrap();
             assert_eq!(jb.round_bytes(), Err(Refusal::NotReady));
             for i in order { jb.add(&sh[i]).unwrap(); }
             let mut r = RecvPad::load(&b_r.save()).unwrap();
             assert_eq!(jb.take_stamped(&mut r, &st), Ok(fresh.clone()));
         }
         // a share swapped between two places (c1b), or altered
-        let mut jb = Joiner::growth(500, 3, 300).unwrap();
+        let mut jb = Joiner::growth(500, 3, 1056).unwrap();
         let (mut x0, mut x1) = (sh[0].clone(), sh[1].clone()); x0.index = 1; x1.index = 0;
         jb.add(&x0).unwrap(); jb.add(&x1).unwrap(); jb.add(&sh[2]).unwrap();
         assert_eq!(jb.take_stamped(&mut b_r, &st), Err(Refusal::Forged));
         assert!(jb.ready()); // nothing was taken
-        let mut jc = Joiner::growth(501, 3, 300).unwrap();
+        let mut jc = Joiner::growth(501, 3, 1056).unwrap();
         for x in &sh { let mut y = x.clone(); y.pad_id = 501; jc.add(&y).unwrap(); }
         assert_eq!(jc.take_stamped(&mut b_r, &st), Err(Refusal::Forged));
-        let mut jd = Joiner::growth(500, 3, 300).unwrap();
+        let mut jd = Joiner::growth(500, 3, 1056).unwrap();
         for x in &sh { jd.add(x).unwrap(); }
         assert_eq!(jd.take_stamped(&mut b_r, &st), Ok(fresh.clone()));
     }
@@ -1290,17 +1357,19 @@ mod tests {
         // the largest growth round one stamp can admit: MAX_LEN less the round's own 18 bytes
         let ((mut a_s, a_r), (_, mut b_r)) = pair(82, 8192);
         let len = (MAX_LEN - ROUND_HEAD) / 2;
-        let sh = split(600, &stream(83, len), &[stream(84, len)]).unwrap();
-        let mut ja = Joiner::growth(600, 2, len).unwrap(); for x in &sh { ja.add(x).unwrap(); }
+        let mine = stream(83, len);
+        let (sh, st) = a_s.split_round(&a_r, 600, &mine, &[stream(84, len)]).unwrap();
         let mut jb = Joiner::growth(600, 2, len).unwrap(); for x in &sh { jb.add(x).unwrap(); }
-        assert_eq!(ja.round_bytes().map(|rb| rb.len()), Ok(ROUND_HEAD + 2 * len));
-        let (st, mine) = a_s.stamp_round(&a_r, &mut ja).unwrap();
+        assert_eq!(jb.round_bytes().map(|rb| rb.len()), Ok(ROUND_HEAD + 2 * len));
         assert_eq!(jb.take_stamped(&mut b_r, &st), Ok(mine));
+        // one byte more, or a pad below the smallest, makes no round and spends nothing
+        let left = a_s.messages_left();
         let len = len + 1;
-        let sh = split(601, &stream(85, len), &[stream(86, len)]).unwrap();
-        let mut j = Joiner::growth(601, 2, len).unwrap(); for x in &sh { j.add(x).unwrap(); }
-        assert_eq!(a_s.stamp_round(&a_r, &mut j).err(), Some(Refusal::Malformed));
-        assert!(j.ready()); // nothing was taken
+        assert_eq!(a_s.split_round(&a_r, 601, &stream(85, len), &[stream(86, len)]).err(), Some(Refusal::Malformed));
+        assert_eq!(a_s.split_round(&a_r, 601, &stream(85, MIN_PAD - 1), &[stream(86, MIN_PAD - 1)]).err(), Some(Refusal::Malformed));
+        assert_eq!(a_s.split_round(&a_r, 601, &stream(85, MIN_PAD), &[]).err(), Some(Refusal::Malformed));
+        assert_eq!(a_s.split_round(&a_r, 601, &stream(85, MIN_PAD), &[stream(86, MIN_PAD - 1)]).err(), Some(Refusal::Malformed));
+        assert_eq!(a_s.messages_left(), left);
     }
 
     // ---- the sixth review (reports/ATTACK_REPORT_6.md)
@@ -1354,11 +1423,10 @@ mod tests {
         assert!(jb.ready());                                  // nothing was taken
         assert_eq!(b_r.check(&document, &st), Ok(()));        // it is what it says: an ordinary stamp
         // a round's stamp is refused by `check` and by `open`, and its kind cannot be relabelled
-        let real = split(501, &stream(96, 1056), &[stream(97, 1056)]).unwrap();
-        let mut ja = Joiner::growth(501, 2, 1056).unwrap(); for x in &real { ja.add(x).unwrap(); }
+        let mine = stream(96, 1056);
+        let (real, st) = a_s.split_round(&a_r, 501, &mine, &[stream(97, 1056)]).unwrap();
         let mut jb = Joiner::growth(501, 2, 1056).unwrap(); for x in &real { jb.add(x).unwrap(); }
         let rb = jb.round_bytes().unwrap();
-        let (st, mine) = a_s.stamp_round(&a_r, &mut ja).unwrap();
         assert_eq!(st[9], ROUND);
         assert_eq!(b_r.check(&rb, &st), Err(Refusal::Malformed));
         assert_eq!(b_r.open(&st), Err(Refusal::Malformed));
@@ -1370,7 +1438,6 @@ mod tests {
         assert_eq!(j.take(), Err(Refusal::WrongTake));
         let mut j = Joiner::new(503, 2, 1056).unwrap(); for x in &split(503, &stream(98, 1056), &[stream(99, 1056)]).unwrap() { j.add(x).unwrap(); }
         assert_eq!(j.take_stamped(&mut b_r, &st), Err(Refusal::WrongTake));
-        assert_eq!(a_s.stamp_round(&a_r, &mut j).err(), Some(Refusal::WrongTake));
         assert!(j.take().is_ok());
     }
 
@@ -1379,9 +1446,7 @@ mod tests {
         // What the README states and no code changes: a round's stamp is a message in its
         // sender's order. A receiver that opens a later message first has lost the round.
         let ((mut a_s, a_r), (_, mut b_r)) = pair(101, 8192);
-        let sh = split(700, &stream(102, 1056), &[stream(103, 1056)]).unwrap();
-        let mut ja = Joiner::growth(700, 2, 1056).unwrap(); for x in &sh { ja.add(x).unwrap(); }
-        let (st, _) = a_s.stamp_round(&a_r, &mut ja).unwrap();
+        let (sh, st) = a_s.split_round(&a_r, 700, &stream(102, 1056), &[stream(103, 1056)]).unwrap();
         let later = a_s.seal(&a_r, b"sent after the stamp").unwrap();
         let mut jb = Joiner::growth(700, 2, 1056).unwrap(); jb.add(&sh[0]).unwrap();
         assert_eq!(b_r.open(&later).unwrap(), b"sent after the stamp"); // before the last share came
@@ -1413,4 +1478,125 @@ mod tests {
         live.close();
         assert!(SendPad::load(&live.save()).unwrap().closed());
     }
+    #[test]
+    fn review7_the_end_that_stamps_a_round_made_it() {
+        // Version 7: the end that made a round's stamp took the round's pad from a joiner, and a
+        // joiner holds whatever came by the roads. An injector who was first on every road to
+        // that end gave it a pad, and the far end's refusal came too late to matter. Here the
+        // stamp is made only by the call that makes the shares, over the pad this end drew.
+        let ((mut a_s, a_r), (_, mut b_r)) = pair(110, 8192);
+        let mine = stream(111, 1056);
+        let (sh, st) = a_s.split_round(&a_r, 800, &mine, &[stream(112, 1056)]).unwrap();
+        // the stamping end holds `mine`; nothing a road brings reaches it. An injector's shares
+        // at the far end do not fit the stamp: one counted failure, nothing taken.
+        let theirs = split(800, &stream(113, 1056), &[stream(114, 1056)]).unwrap();
+        let mut jb = Joiner::growth(800, 2, 1056).unwrap(); for x in &theirs { jb.add(x).unwrap(); }
+        assert_eq!(jb.take_stamped(&mut b_r, &st), Err(Refusal::Forged));
+        assert_eq!(b_r.fails(), 1);
+        // the true shares, in a joiner of their own, are admitted by the same stamp
+        let mut jb = Joiner::growth(800, 2, 1056).unwrap(); for x in &sh { jb.add(x).unwrap(); }
+        assert_eq!(jb.take_stamped(&mut b_r, &st), Ok(mine.clone()));
+        // a round is not named like the pad it is made under, and is not made before the prints match
+        assert_eq!(a_s.split_round(&a_r, 77, &mine, &[stream(112, 1056)]).err(), Some(Refusal::Malformed));
+        let (mut c, _) = (pads(78, Role::A, stream(115, 4096)).unwrap(), ());
+        assert_eq!(c.0.split_round(&c.1, 801, &mine, &[stream(112, 1056)]).err(), Some(Refusal::Unconfirmed));
+        // a refusal inside the call spends nothing: a sender with no slot left
+        let ((mut tiny, tiny_r), _) = pair(116, MIN_PAD);
+        assert_eq!(tiny.messages_left(), 1);
+        tiny.seal(&tiny_r, b"x").unwrap();
+        assert_eq!(tiny.split_round(&tiny_r, 802, &mine, &[stream(112, 1056)]).err(), Some(Refusal::PadSpent));
+    }
+
+    #[test]
+    fn review7_what_opens_empty_is_a_print_and_nothing_else() {
+        // Version 7: an empty sealed message and a confirmation sent again both opened as an
+        // empty message, so the layer above could be handed a "message" nobody sealed.
+        let ((mut a_s, a_r), (_, mut b_r)) = pair(117, 8192);
+        let left = a_s.messages_left();
+        assert_eq!(a_s.seal(&a_r, b""), Err(Refusal::Malformed));
+        assert_eq!(a_s.messages_left(), left);
+        let again = a_s.confirm().unwrap();
+        assert_eq!(b_r.open(&again), Ok(vec![]));
+        assert_eq!(b_r.open(&a_s.seal(&a_r, b"x").unwrap()).unwrap(), b"x");
+        // a sealed header that says empty is refused by shape, before any pad is used
+        let mut empty = a_s.seal(&a_r, b"y").unwrap();
+        empty[26..30].copy_from_slice(&0u32.to_le_bytes()); empty.remove(HEAD);
+        assert_eq!(b_r.open(&empty), Err(Refusal::Malformed));
+        assert_eq!(b_r.fails(), 0);
+    }
+
+    #[test]
+    fn review7_refusals_say_what_happened() {
+        // `Closed` without any forgery: the caller closed the sender.
+        let ((mut a_s, a_r), _) = pair(118, 8192);
+        a_s.close();
+        assert_eq!(a_s.seal(&a_r, b"x"), Err(Refusal::Closed));
+        // `Unfit`: a pad whose print has an empty half. With K = 1 the print is W plus the sum
+        // of the blocks, so W can be set to give any print.
+        let mut pad = stream(119, MIN_PAD);
+        for b in pad[..KEY].iter_mut() { *b = 0; }
+        pad[0] = 1;                                              // K = 1, W = 0
+        let p0 = print_of(&pad[..KEY], &pad[KEY..]);
+        pad[16..32].copy_from_slice(&p0);                         // W = that print: the print is now zero
+        assert_eq!(print_of(&pad[..KEY], &pad[KEY..]), [0u8; TAG]);
+        assert_eq!(pads(1, Role::A, pad.clone()).err(), Some(Refusal::Unfit));
+        let ((mut a_s, a_r), _) = pair(120, 8192);
+        let left = a_s.messages_left();
+        assert_eq!(a_s.split_round(&a_r, 900, &pad, &[stream(121, MIN_PAD)]).err(), Some(Refusal::Unfit));
+        assert_eq!(a_s.messages_left(), left);
+    }
+
+    /// The print's argument, counted exactly where it can be: the same game over the field of
+    /// 16 elements. A pad is (K, W, D1, D2, D3) and its print is D1*K^4 + D2*K^3 + D3*K^2 + W*K.
+    /// D1 masks the near end's sealed print, D2 the far end's, and D3 is the last block, which
+    /// masks nothing. Tags are left out; the argument bounds what they add on its own. The
+    /// changer picks a difference, sees the bodies of both sealed prints, and names the
+    /// difference of the two prints. For each difference tried, its best play is counted over
+    /// every pad: for each pair of bodies, the value the difference most often has.
+    #[test]
+    fn review7_the_print_argument_counted_on_a_small_field() {
+        let mut m = [[0u8; 16]; 16];
+        for a in 0..16u8 { for b in 0..16u8 {
+            let (mut x, mut y, mut r) = (a, b, 0u8);
+            for _ in 0..4 { if y & 1 == 1 { r ^= x; } y >>= 1; x <<= 1; if x & 16 != 0 { x ^= 0b10011; } }
+            m[a as usize][b as usize] = r;
+        } }
+        let mul = |a: u8, b: u8| m[a as usize][b as usize];
+        let print = |k: u8, w: u8, d: [u8; 3]| { let k2 = mul(k, k); let k3 = mul(k2, k); mul(d[0], mul(k3, k)) ^ mul(d[1], k3) ^ mul(d[2], k2) ^ mul(w, k) };
+        const PADS: u32 = 1 << 20;
+        // wins out of PADS for the changer's best play; `hidden` is whether the two masks are
+        let best = |diff: [u8; 5], hidden: bool| -> u32 {
+            let mut counts = vec![0u32; if hidden { 256 * 16 } else { 65536 * 16 }];
+            for pad in 0..PADS {
+                let v = |i: u32| ((pad >> (4 * i)) & 15) as u8;
+                let (k, w, d) = (v(0), v(1), [v(2), v(3), v(4)]);
+                let near = print(k, w, d);
+                let far = print(k ^ diff[0], w ^ diff[1], [d[0] ^ diff[2], d[1] ^ diff[3], d[2] ^ diff[4]]);
+                let mut view = (near ^ d[0]) as usize | ((far ^ d[1] ^ diff[3]) as usize) << 4;
+                if !hidden { view |= (d[0] as usize) << 8 | (d[1] as usize) << 12; }
+                counts[view * 16 + (near ^ far) as usize] += 1;
+            }
+            counts.chunks(16).map(|c| *c.iter().max().unwrap()).sum()
+        };
+        let (mut worst_same_k, mut worst_other_k, mut tried) = (0u32, 0u32, 0u32);
+        let mut chosen: Vec<u32> = (1..PADS).step_by(4099).collect();
+        chosen.extend([0x00010, 0x10000, 0x00001, 0x00035, 0x11100, 0x0000f, 0xfffff]);
+        for code in chosen {
+            let v = |i: u32| ((code >> (4 * i)) & 15) as u8;
+            let diff = [v(0), v(1), v(2), v(3), v(4)];
+            let wins = best(diff, true);
+            if diff[0] == 0 { worst_same_k = worst_same_k.max(wins); } else { worst_other_k = worst_other_k.max(wins); }
+            tried += 1;
+        }
+        assert!(tried > 250);
+        // k = 0: at most b + 1 = 4 values of K in 16.   k not 0: K is 0 or k, or one chance in 16.
+        assert!(worst_same_k * 16 <= 4 * PADS, "{worst_same_k}");
+        assert!(worst_other_k * 16 <= 3 * PADS, "{worst_other_k}");
+        // Version 7's wording gave the changer every pad byte but K and W, the masks of the
+        // sealed prints among them. With those it reads both prints and wins every time.
+        assert_eq!(best([0, 1, 0, 0, 0], false), PADS);
+        assert_eq!(best([5, 3, 0, 0, 0], false), PADS);
+        eprintln!("print game on 16 elements: {tried} differences; worst k = 0: {worst_same_k}/{PADS}; worst k not 0: {worst_other_k}/{PADS}");
+    }
+
 }

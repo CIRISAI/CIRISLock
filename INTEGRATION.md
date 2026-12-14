@@ -67,7 +67,7 @@ needs receipts. The lock falls on the same line:
 | piece | where | state |
 |---|---|---|
 | the lock's operations | this repository | reference, version 4; not hardened |
-| a pad mixed into each link's session keys (as RFC 8784 and RFC 9867 do for IKEv2) | the transit handshake (CIRISVerify) or the per-frame seal keys (CIRISEdge) | not started; a Constitution decision |
+| a secret traded in person, mixed into each link's session keys (as RFC 8784 and RFC 9867 do for IKEv2) and stepping forward | the transit handshake (CIRISVerify) | stated and run as a reference (`LINK.md`, `cirislink.rs`); not joined to the handshake; a Constitution decision |
 | a second road keyed on its own, and a path report both ends can check | CIRISEdge | not started |
 | pads opened and closed from settled membership rows | the node that runs the kernel | not started |
 | the secret vote's two parts carried sealed | the node that runs the kernel | not started |

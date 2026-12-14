@@ -2,12 +2,16 @@
 
 **Secrecy and proof of origin between two parties, from parts that say nothing alone, stated as one
 function. It rests on no problem believed to be hard: no key exchange, no signature, no hash. Its
-safety rests instead on three things anyone can name: that no outsider saw every road, that the
-random bytes were truly random, and that a byte of pad is never used twice.**
+safety rests instead on five things anyone can name, set out below: that no one party saw every
+road; that the random bytes were truly random; that each device's stored state stays its own to
+write and never goes back, so that no byte of pad is used twice; that spent pad is gone; and
+that the shares of a first pad came from the far end.**
 
-*Version 4, 6 December 2026. This design was broken twice by hostile reviews on the day it was
-written. A third review found no break of the core and four faults. All three reports are kept
-beside it.*
+*Version 9, 13 December 2026. This design was broken twice by hostile reviews on the day it was
+written. A third review found no break of the core and four faults, a fourth three, a fifth
+four. A sixth broke two things the fifth's answers had added. A seventh found no break and no
+fault, and two places where this page said more than was so. An eighth found no break and no
+fault, and two more such places. All eight reports are kept beside it.*
 
 - *Version 1 let a message choose where its own authenticator key was read from. An attacker who
   knew one plaintext could forge (`reports/ATTACK_REPORT_1.md`, `history/cirislock_v1_broken.rs`).*
@@ -18,16 +22,55 @@ beside it.*
   rolled back over wiped bytes met an all-zero key; pad growth depended on arrival order; one
   sentence about confirmation promised more than the code; a half-written state was accepted
   (`reports/ATTACK_REPORT_3.md`, `history/cirislock_v3.rs`).*
-- *Version 4 answers them. It has not yet been attacked.*
+- *Version 4 answered them. The fourth review found no break of the core and three faults: a
+  writer whose mask counter was rolled back over wiped bytes sealed with a mask of zeros, so the
+  message left in the clear; a reader that reached its failure limit kept its pad until the next
+  message came; and copies of pad bytes were left unwiped. It also found the print's bound stated
+  for more than was proved (`reports/ATTACK_REPORT_4.md`, `history/cirislock_v4.rs`).*
+- *Version 5 answered them. The fifth review found no break of the core and four faults. A state
+  stored in pieces, some from before a seal and some from after, still loaded, and the next
+  message left in the clear. An end could seal before its own receiver held the far end's print:
+  whoever filled every place of a first pad read what was sealed at once, and two ends that took
+  one role used every byte twice. Copies of pad bytes were freed unwiped where a call failed
+  (`reports/ATTACK_REPORT_5.md`, `history/cirislock_v5.rs`).*
+- *Version 6 answered them with a check on stored states, a rule that an end seals nothing until
+  its own receiver has confirmed, and a stamp for growth rounds. The sixth review broke two of
+  those. The page said a state changed by someone who could not read it was refused: a print
+  field of zeros keyed a check that was zero for every state, and no check made from the state
+  alone stops a writer who replaces the whole of it. And a growth round was admitted by any
+  stamp over bytes of the right shape, so an end that stamped a document of an outsider's
+  choosing could admit that outsider's pad (`reports/ATTACK_REPORT_6.md`,
+  `history/cirislock_v6.rs`).*
+- *Version 7 answered them. The check is stated as what it is, a guard against accidents, and
+  has no empty key. A growth round has a stamp of its own kind. The seventh review found no
+  break and no fault. It found that the end which made a round's stamp took the round's pad
+  from the shares it held, wherever they had come from, so only the end that checked the stamp
+  was protected; and that the print's argument, as written, handed the changer the far print
+  (`reports/ATTACK_REPORT_7.md`, `history/cirislock_v7.rs`).*
+- *Version 8 answered them. A growth round is made, split and stamped in one call by the end
+  that drew the new pad, so the stamping end takes no pad from a road. The print's argument was
+  written again for what the changer sees. The eighth review found no break and no fault. It
+  found that the print's argument counted one try where the changer has two, one at each end,
+  and let the changer add to a sealed print where it may give an end any header and any body;
+  that this page's first lines named three conditions where proof of origin needs five; that a
+  growth round's stamp was read only after every share had been copied, and a growth joiner
+  took terms no round can have; and that nothing kept two ends from giving two rounds one name
+  (`reports/ATTACK_REPORT_8.md`, `history/cirislock_v8.rs`).*
+- *Version 9 answers them. The print's argument is written for a try at each end and for any
+  header and body; its bound is twice what it was, and the game is counted exactly on a small
+  field. A round's stamp is read before its shares are looked at. A round's name ends in its
+  maker's role. A joiner is told the road a share arrived by and takes a share only from the
+  road of its place. It has not yet been attacked.*
 
-*Every attack the reference can refuse is a test in it. Three cannot be refused by any code here,
-and are conditions instead: random strings that are not random, a state loaded from an older
-save, and storage that keeps what was wiped.*
+*Every attack the reference can refuse is a test in it. Five cannot be refused by any code here,
+and are conditions instead: random strings that are not random; a state loaded from an older
+save; a stored state that someone else can write; storage that keeps what was wiped; and a first
+pad whose every place was filled by someone else.*
 
 *A lock is only as good as the recorded attempts to break it. This is published so that the next
 break can be found.*
 
-*The reference is `cirislock.rs`: one file, the standard library only, 19 tests. It is a statement
+*The reference is `cirislock.rs`: one file, the standard library only, 44 tests. It is a statement
 of the design that can be run. It is not hardened software and guards nothing yet.*
 
 ## What it is for
@@ -49,6 +92,10 @@ It is one of three parts, each stated as one function and each published with it
 The lock is not yet joined to the other two. What joining needs from the network is listed under
 "What must be true, and what the lock cannot check".
 
+A second part stands beside the lock: `LINK.md` and `cirislink.rs`. Two devices that have met
+carry a secret they traded in the keys of every later session between them. That rests on a
+hash. No claim on this page is about it.
+
 ## The picture
 
 Tear a banknote in two. Either half alone is worth nothing and tells you nothing about the other.
@@ -58,21 +105,27 @@ random and used once, one half carries no information at all about the whole.
 
 ## The whole of it
 
-Everything is XOR and arithmetic modulo the prime `2^61 - 1`.
+Everything is XOR, arithmetic modulo the prime `2^61 - 1`, and, for the print alone,
+multiplication in the field of `2^128` elements.
 
 | operation | what it does | what it costs |
 |---|---|---|
 | `split(pad_id, secret, random)` | makes `n` shares: the `n - 1` random strings it is given, and one more so that all `n` XOR to the secret | `n - 1` random strings, uniform, independent, never used before |
-| `Joiner` | holds one share per place; two different shares for one place void the round; `take` gives the pad once all are held, and wipes the shares; `round_bytes` is what a growth round stamps | nothing |
-| `pads(pad_id, role, joined)` | cuts a joined pad (at most 1 GiB) into parts that never overlap, as a function of its length alone, and computes the pad's **print** | the first 32 bytes, for the print |
-| `SendPad::confirm()` | sends the print, sealed; must be sent before anything else | one key slot, 16 mask bytes |
-| `SendPad::seal(message)` | hides the message and adds a one-time authenticator of the header and the plaintext | the message's length in mask bytes, one 32-byte key slot |
-| `SendPad::stamp(public)` | proves the origin of data that is not hidden | one key slot, no mask |
-| `RecvPad::open`, `RecvPad::check` | refuse anything forged, altered, replayed, late, misdirected, or sent before the prints matched | the same bytes, only when genuine |
-| `save`, `load` | the whole state of a pad, for durable storage | nothing |
+| `Joiner::new`, `Joiner::growth`, `Joiner::add(road, share)` | holds one share per place, and takes it only from the road of that place: a share that arrives by another road is refused and changes nothing. Two different shares for one place void the round. A first pad's joiner gives the pad by `take` once all are held, and wipes the shares. A growth round's joiner is for the end that did not make the round, and gives the pad only by `take_stamped`: if the far end's round stamp over all its shares checks | nothing |
+| `pads(pad_id, role, joined)` | cuts a joined pad (1,056 bytes to 1 GiB) into parts that never overlap, as a function of its length alone, and computes the pad's **print** | the first 32 bytes, for the print |
+| `SendPad::confirm()` | sends the print, sealed; must be sent before anything else, and may be sent again | one key slot, 16 mask bytes, each time |
+| `SendPad::seal(far, message)` | hides the message and adds a one-time authenticator of the header and the plaintext. `far` is this end's own receiver: nothing is sealed until it has confirmed. A message has at least one byte | the message's length in mask bytes, one 32-byte key slot |
+| `SendPad::stamp(far, public)` | proves the origin of data that is not hidden, under the same rule. It admits no growth round, whatever the data | one key slot, no mask |
+| `SendPad::split_round(far, pad_id, secret, random)` | makes a growth round at the end that drew the new pad: its shares, as `split` does, and the one stamp that admits them, over the round's name, count and length and every share. The stamp is a kind of its own: `check` refuses it, and no other call makes one. A round's name ends in its maker's role, and any other name is refused | one key slot, no mask, and what `split` costs |
+| `RecvPad::open`, `RecvPad::check` | refuse anything forged, altered, replayed, late, misdirected, or sent before the prints matched. `open` returns the message, or nothing at all for the far end's print | the same bytes, only when genuine |
+| `save`, `load` | the whole state of a pad, for durable storage. It ends with a check against accidents; `load` refuses a state whose check fails | nothing |
 
 A **pad** is random bytes two parties both hold. Each end has one sender and one receiver, of
-different types, so an end cannot seal with its receiving half or open its own message.
+different types, so an end cannot seal with its receiving half or open its own message. The two
+ends take different roles, A and B, and agree which is which before the pad is cut: by the order
+of their names, say. Two ends that take the same role never confirm and never seal: their first
+confirmations are the same bytes, and neither opens the other's. An end that cuts a growth
+round's pad keeps the role it has under the old one.
 
 ## The function, in the kernel's terms
 
@@ -80,72 +133,180 @@ Like the kernel, the lock is a function of what a node holds and of nothing else
 
 | | The constraint | How it is met | Status |
 |---|---|---|---|
-| 1 | **A part alone says nothing.** Hide any one share: the others have the same distribution whatever the secret, against unlimited computing. *Condition:* the `n - 1` random strings are uniform, independent and used once. | XOR with a fixed value is a bijection (the two-line proof is at the head of the reference). | PROVED (Shannon 1949). Machine-checked in Lean (`lean/Lock.lean`) for any number of shares over any finite commutative group, as a counting statement: with one share hidden, each view arises from exactly as many random choices under one secret as under any other (`view_count_eq`; `view_last_indep` for the last share). Under uniform random shares that is equal distributions. The Lean file defines no probability measure and is not tied to the Rust. RUN, exhaustive and through `split` itself: `n = 3`, every 1-byte secret, all 65,536 random choices, every pair of shares; `n = 2`, every secret (`a_part_alone_says_nothing`). Four planted leaks must be caught by the same detector, among them a split that redraws when two random strings are equal (`planted_leaks_are_caught`). |
-| 2 | **Any arrival order gives the same outcome.** | A share carries its pad, its place and the count. One share is held per place; the same share again changes nothing; no pad exists before the last share. | Monotone when no two shares conflict, so by the CALM theorem it needs no coordination. Two different shares for one place void the round in every order; the round is run again. RUN: four orders with repeats; a conflicting share in three orders (`any_arrival_order_gives_the_same_pad`). |
-| 3 | **A byte is used once, with nobody to ask.** | One writer per direction; counters that only grow; keys and masks in separate ranges fixed by the pad's length. | RUN: `a_byte_is_used_once_and_a_late_message_is_lost`, `the_layout_is_not_a_choice`, `save_and_load_carry_on`. *Condition:* both ends store their state durably and never load an older one (below). |
-| 4 | **What the reader accepts is what the writer sealed.** The tag covers the header and the plaintext. One forgery attempt succeeds with probability at most `((b + 3) / (2^61 - 1))^2`, where `b` is the larger number of 7-byte blocks of the forged and the genuine data. Messages are capped at 1 MiB, so one attempt is below `2^-87`. A receiver closes after 65,536 failures, so over the life of one direction of one pad the total is below `2^-71`, whatever the forger's computing. *Conditions:* the key slot is uniform, unknown to the forger and used once; the failure count is never rolled back. | Wegman and Carter (1981). The key slot is fixed by the message counter. The argument is written out at the head of the reference. | PROVED on paper for this construction, given its conditions; not machine-checked. RUN: every single-bit change refused; both reviews' forgery, crash, guessing, reflection and tampered-road attacks refused (`attack_*`). |
-| 5 | **A receiver opens nothing until it holds an authentic print equal to its own.** | Each pad has a print: an authenticator, under 32 bytes of the pad itself, of every byte the pad uses. Each end sends its print, sealed, first. A receiver that gets a different print closes for good and wipes its pad. A sender may seal at once; what it seals before the far end confirms is lost, not exposed. Two pads that differ have the same print with probability at most `((N/7 + 3) / (2^61 - 1))^2` for a pad of `N` bytes: below `2^-87` at 1 MiB and below `2^-67` at the 1 GiB cap. | RUN: `attack_one_tampered_road_is_refused`, `nothing_before_confirmation`, `a_closed_or_poisoned_receiver_keeps_no_pad`. Not enforced: a sender is not told that the far receiver closed. |
+| 1 | **A part alone says nothing.** Hide any one share: the others have the same distribution whatever the secret, whatever the computing of whoever sees them. *Condition:* the `n - 1` random strings are uniform, independent and used once. | XOR with a fixed value is a bijection (the two-line proof is at the head of the reference). | PROVED (Shannon 1949). Machine-checked in Lean (`lean/Lock.lean`) for any number of shares over any finite commutative group, as a counting statement: with one share hidden, each view arises from exactly as many random choices under one secret as under any other (`view_count_eq`; `view_all_count_eq` for any one of all the shares, the last included). Under uniform random shares that is equal distributions. The Lean file defines no probability measure and is not tied to the Rust. RUN, exhaustive and through `split` itself: `n = 3`, every 1-byte secret, all 65,536 random choices, every pair of shares; `n = 2`, every secret (`a_part_alone_says_nothing`). Five planted leaks must be caught by the same detector, among them a split that redraws when two random strings are equal (`planted_leaks_are_caught`). |
+| 2 | **Any arrival order gives the same outcome.** | A share carries its pad, its place and the count. One share is held per place, taken only from the road of that place; the same share again changes nothing; no pad exists before the last share. | Monotone when no two shares conflict, so by the CALM theorem it needs no coordination. Two different shares for one place void the round in every order in which both arrive before the pad is taken; the round is run again. A share that arrives after the pad was taken voids nothing: if the first was the false one, the print shows it. RUN: four orders with repeats; a conflicting share in three orders (`any_arrival_order_gives_the_same_pad`); a true share that arrives too late (`review4_a_share_that_comes_after_the_pad_was_taken_voids_nothing_and_the_print_shows_it`); a share from another road than its place's, which is refused and spoils nothing (`review8_a_share_is_taken_only_from_its_own_road`). |
+| 3 | **A byte is used once, with nobody to ask.** | One writer per direction, when the two ends took different roles; counters that only grow; keys and masks in separate ranges fixed by the pad's length. | RUN: `a_byte_is_used_once_and_a_late_message_is_lost`, `the_layout_is_not_a_choice`, `save_and_load_carry_on`. *Condition:* both ends store their state durably and never load an older one (below). |
+| 4 | **What the reader accepts is what the writer sealed.** The tag covers the header and the plaintext. One forgery attempt succeeds with probability at most `((b + 3) / (2^61 - 1))^2`, where `b` is the larger number of 7-byte blocks of the forged and the genuine data. Messages are capped at 1 MiB, so one attempt is below `2^-87`. A receiver closes after 65,536 failures, so over the life of one direction of one pad the total is below `2^-71`, whatever the forger's computing. *Conditions:* the key slot is uniform, unknown to the forger and used once; the failure count is never rolled back. | Wegman and Carter (1981). The key slot is fixed by the message counter. The argument is written out at the head of the reference. | PROVED on paper for this construction, given its conditions; not machine-checked. RUN: every single-bit change refused; the reviews' forgery, crash, guessing, reflection and tampered-road attacks refused (`attack_*`). |
+| 5 | **A receiver opens nothing, and its own end seals nothing, until it holds an authentic print equal to its own.** | Each pad has a print: 16 bytes made from every bit of the pad, used or not, under the pad's first 32 bytes, which are used for nothing else. Each end sends its print, sealed, first. A receiver that opens a different print closes for good and wipes its pad. A receiver that cannot open the far print at all, because the pads differ in its key slots, never confirms, counts each try and closes at the limit. `seal` and `stamp` take this end's own receiver and refuse until it has confirmed. When two pads have one length and differ in any bit, the chance that either end confirms the far pad is at most `(N/8 + 8) / 2^128` for a pad of `N` bytes: below `2^-110` at 1 MiB and below `2^-100` at the 1 GiB cap, whatever the computing of whoever changed a share. That counts a try at each end, the second made knowing how the first went: the first print that opens at an end confirms it or closes it, and a closed end opens nothing again. *Conditions:* the whole pad is uniform and unseen by whoever changed it and by whoever makes the tries; its first 32 bytes are used for nothing but the print; the mask bytes and the key slot of each sealed print are used for nothing else. The argument is written out at the head of the reference. It takes the changer at its strongest: it may give an end any header and any body, each try is counted as opened, and it may choose the difference after seeing a print the maker of the pad sent early. It rests on the masks and key slots hiding the two prints from whoever makes the tries: someone who read both prints would name their difference. It is on paper, not machine-checked. | PROVED on paper for this construction, given its conditions. RUN: the same game over a field of 16 elements, counted exactly over every pad: any mask block named, any body, a try at each end, two layouts of 16,777,216 pads each, and the changer's best play wins no more often than the argument allows (`review8_the_print_game_with_any_header_and_a_try_at_each_end`); the one-try game for 263 differences, which the changer wins every time if it is given the masks (`review7_the_print_argument_counted_on_a_small_field`); `attack_one_tampered_road_is_refused`, `nothing_before_confirmation`, `a_closed_or_poisoned_receiver_keeps_no_pad`, `review4_pads_that_differ_in_any_bit_have_different_prints` (every single bit of a small pad), `review4_the_print_is_linear_in_the_pad_and_the_field_is_a_field`, `review5_an_end_seals_only_when_its_own_receiver_has_confirmed`. Not enforced: a sender is not told that the FAR receiver closed. This says the two ends hold one pad. It does not say who the far end is (below). |
 
 ## Where the secrecy comes from
 
 Not from mathematics. From facts about the world that a person can judge.
 
 - **Contact.** Two devices touch, or one reads the other's screen, and they trade pad. *Nobody else
-  was in the room.*
+  was in the room.* A pad made so is a **strong pad**.
 - **Roads through a third.** A sends one share straight to B and the other by way of a canonical
   server. The server holds one share. A watcher of one road holds one share. *No one party saw
-  every road.* More servers in more places are more roads.
+  every road.* More servers in more places are more roads. A pad made so is a **weak pad**.
 
 Pads from both are XORed, and the result is secret if either fact held.
 
-**Growing the pad.** The shares of a new pad travel by their roads in any order. The sender then
-sends ONE stamp over all of them, under old pad: one key slot and no mask, so a round gains far
-more pad than it spends. The receiver checks the stamp when every share has arrived. A share that
-was altered, swapped between places or relabelled voids the round, and the new pad is confirmed
-by its print before use. That gives integrity. It does not give secrecy: **each round of growth is
-secret only if no one party saw every road in that round.** One moment of contact protects what
-was traded then and proves who is speaking afterwards. It does not protect later rounds from
-someone who watches every road. A round is at most 1 MiB of shares.
+**Weak and strong say what a pad's secrecy rests on.** A strong pad rests on a room: a person
+can judge whether anyone else was in it. A weak pad rests on its roads being separate, which
+nobody at either end can see for themselves. Weak does not mean broken: a weak pad is secret
+if no one party saw every road. Strong does not mean large. Bytes grown
+over roads are weak, whatever pad stamped the round (below): the stamp proves who sent them and
+adds no secrecy. A strong pad is a stock: it is spent byte for byte, and only another meeting
+makes more. An application that shows a grade shows the grade of the bytes in use: strong where
+bytes traded at contact are in them, weak otherwise.
+
+**Whether a pad is weak or strong is a separate matter from whether a device is listed.** A
+strong pad never travelled: nothing was sent, so nobody else can know it exists. A weak pad's
+shares travelled, and every third party on a road knows that these two devices made one. A
+device that is listed nowhere can hold a strong pad with anyone it has met. A device that will
+not be seen making a pad has that one choice.
+
+The lock hides what travels and proves which of the two sent it. It does not hide that something
+travelled, or between which devices. That is the network's to hide or to show.
+
+**Growing the pad.** One end makes a growth round: the end that draws the new pad. In one call
+(`split_round`) it splits the new pad into shares and makes ONE stamp over all of them, under
+old pad: one key slot and no mask, so a round gains far more pad than it spends. It sends share
+`i` by road `i`, in any order, and the stamp after them. The end that stamps a round therefore
+holds the round's pad before any share leaves, and takes nothing from a road. The other end
+holds a growth joiner, and that joiner gives the new pad only if the round's stamp checks
+against the shares it holds (`take_stamped`), when every share has arrived. What the stamp
+covers is every share, which is the new pad: those bytes never travel and are never handed out,
+and only the stamp travels. A round's stamp is a kind of its own. An ordinary stamp admits no
+round, whatever data it was made over.
+
+A round's terms are its name, its count of shares and its length. Each share carries them, and
+the stamp covers them, so the end that did not make the round learns them from the shares and
+is sure of them when the stamp checks. A growth joiner takes only terms a round can have: a
+pad of at least 1,056 bytes, and shares that are together within what one stamp covers.
+
+**A round's name ends in its maker's role.** Its lowest bit is 0 when A makes the round and 1
+when B does. `split_round` refuses any other name, and the name of the pad it stamps under.
+`take_stamped` refuses a joiner under a name its own end would give a round, or under the old
+pad's name, before it reads the stamp. Each end keeps its role, so two ends that make a round
+at the same moment make two rounds with two names
+(`review8_a_rounds_name_ends_in_its_makers_role`). Among its own rounds an end never uses a
+name twice: a count kept beside the pad gives that, and nothing in the reference can check it.
+An end that broke it would leave the far end with two pads under one name; no pad byte would be
+used twice by it.
+
+The layer above keeps one joiner for each set of terms it is offered (a name, a count and a
+length), up to a number it sets, because a share proves nothing before its stamp. A share that
+carries a true name with another count or length then fills a joiner of its own and spoils no
+other.
+
+A share that names a place other than its road's is refused where it arrives and changes
+nothing. A share that was altered on its own road voids the round, and so does a share someone
+else put on that road, or two shares swapped by someone who holds both roads; a stamp tried
+against such shares is one of the old pad's counted failures. What the stamp says of itself is
+checked before the shares are looked at: a stamp for another pad, of another kind or over
+another length is refused on its own 46 bytes, uncounted
+(`review8_a_stamp_is_read_before_the_shares_are_looked_at`). The new pad is confirmed by its print before use. That gives integrity. It
+does not give secrecy: **each round of growth is secret only if no one party saw every road in
+that round.** One moment of contact protects what was traded then and proves who is speaking
+afterwards. It does not protect later rounds from someone who watches every road. A round is at
+most 1 MiB less 18 bytes of shares, so `n` roads give at most `(2^20 - 18) / n` bytes of new
+pad a round, and at least 1,056.
+
+**Which kind of round it is, is the caller's to say.** Nothing in the reference can tell a
+first pad from a growth round. A caller that gives a growth round's shares to a first pad's
+joiner gets a first pad: as good as its roads and no better (condition 5).
+
+**The stamp is a message in its sender's order.** A receiver that opens a later message from
+that sender before every share has arrived finds the stamp late, and the round is lost and run
+again (`review6_a_message_opened_before_a_round_is_complete_loses_the_round`). The sender sends
+the stamp after the shares, and the layer above holds what follows until the round is taken or
+given up.
 
 ## What must be true, and what the lock cannot check
 
-1. **The roads really are different.** The lock is told which road a share came by; it cannot see
-   the road. A "direct" link that is quietly relayed by the canonical server, two roads that leave
+1. **The roads really are different.** The lock is told which road a share came by, and takes
+   a share only from the road of its place (`WrongRoad` otherwise); it cannot see the road. A "direct" link that is quietly relayed by the canonical server, two roads that leave
    a device by the same connection, two thirds run by one operator: the lock cannot detect any of
    these. The road report is trusted input. Refusing to make a pad over roads that are reported
    as shared is OWED in the networking stack; it is not in the reference.
 2. **The random bytes are random.** Uniform, independent, never reused. The reference takes them as
    input and makes none. The least a source must give is one unpredictable bit per bit; a
    generator stretched from a short seed puts a hard problem back in.
-3. **The state never goes back, at either end.** If a writer is restored from a backup, or crashes
-   after sending and before saving, it will use pad bytes twice. Two messages under one mask reveal
-   each other, and two tags under one key let an attacker forge at will. If a reader is restored,
-   old messages open again and its failure count starts over. Each end must save its whole state
-   (`save`) before a sealed message leaves or after one is opened or refused, and must never load
-   an older state. The reference cannot detect a stale load. Two devices must never share a pad.
-   Counters and pad bytes must be stored together and atomically. A state whose counters lag its
-   wiped bytes is refused when used (a wiped slot seals and opens nothing), and one whose counters
-   run ahead is refused when loaded. **The saved state is the pad.** It must be kept as secret as
-   the pad and protected from change: whoever can write it can switch off the print check.
-4. **Spent pad is gone.** The reference overwrites the bytes it has spent, the shares a joiner held, the joined pad it was given, and the whole pad of a receiver that closes. That is not erasure on
-   flash storage or in a swap file, and a compiler may remove such writes. Real erasure is OWED.
+3. **The state never goes back, at either end, and is stored whole.** If a writer is restored
+   from a backup, or crashes after sending and before saving, it will use pad bytes twice. Two
+   messages under one mask reveal each other, and two tags under one key let an attacker forge
+   at will. If a reader is restored, old messages open again and its failure count starts over.
+   A writer saves its whole state (`save`) before a sealed message leaves. A reader saves after
+   a message opens and BEFORE it acts on the message, and after every refusal. Neither ever
+   loads a state older than the newest it stored. The reference cannot detect a stale load. Two
+   devices must never share a pad.
+   - **A reader that stops between opening and saving opens that message again.** A reader that
+     stops between a refusal and its save gets that failure back. Whoever can make a device
+     restart at will gets one uncounted forgery attempt for each restart.
+   - **A state must be stored in one piece.** A stored state ends with a check keyed by the
+     pad's print. It is there for accidents: a state in which some bytes are from one save and
+     some from another, or which storage damaged, is refused when loaded, but for a chance of
+     about `(bytes / 7 / 2^61)^2` (`review5_a_state_stored_in_pieces_is_refused`). The pad is
+     then finished in that direction and a new one is made. Write the new state beside the old
+     and rename it.
+   - **The saved state is the pad, and whoever can write it owns the pad.** It must be kept as
+     secret as the pad and out of anyone else's reach to write. The check is no defence against
+     a writer, able to read the state or not: the print that keys it is stored in the state. A
+     writer who reads the state can leave any state with its check made again: one that says
+     the prints matched, one whose failure count is reset, one whose next mask bytes are zero so
+     that the next message leaves in the clear. A writer who cannot read it can put a whole
+     state of its own making in its place, and the device then seals to the writer
+     (`review6_the_state_check_is_for_accidents_and_has_no_empty_key`). A check that held
+     against a writer would need a key the store's writer cannot reach. That is OWED to the
+     device, not to this file.
+   - **Saving costs the size of the state.** The state is half the pad, and it is saved after
+     every message and every refusal. At the 1 GiB cap that is about 512 MiB a save, and the
+     65,536 bad messages that close a pad would force about 32 TiB of writes. Keeping the
+     counters in a small record of their own is OWED. Until then a pad should be small.
+   - Inside one state, a spent key slot records the mask counter as it stood when the slot was
+     spent. A slot that a reader passed over, because its message never came, is spent with
+     the slot used and records the same (`review8_a_slot_passed_over_records_the_mask_counter`). A state whose key counter lags its spent slots is refused when used. A state whose
+     mask counter differs from the one its last spent slot records, or whose counters run ahead,
+     is refused when loaded (`review4_a_mask_counter_that_lags_or_leads_is_refused_when_loaded`).
+4. **Spent pad is gone.** The reference overwrites the bytes it has spent, the shares a joiner
+   held, the joined pad it was given, the whole pad of a receiver that closes, at the failure
+   that closes it, and the print when a pad is dropped. A sender whose own receiver has closed,
+   or met a different print, is closed and wiped at its next `seal`, `stamp` or `split_round`,
+   or at once by `close`; that call returns `Conflict` where a different print was met, and
+   later calls return `Closed`. The reference does not overwrite copies on the stack. Four things it hands out
+   are the caller's to wipe: what `save` returns, which is the pad; the plaintext `open`
+   returns; the pad `take` and `take_stamped` return, until `pads` has consumed it; and the
+   shares `split` and `split_round` return, which together are the pad, once they are sent.
+   The new pad and the random strings a caller gives to `split` or `split_round` are its own
+   to wipe as well. That is not erasure on flash storage or in a swap
+   file, and a compiler may remove such writes. Real erasure is OWED.
+5. **A first pad over roads is made with whoever filled its places.** Nothing stands behind a
+   first pad but its roads. The joiner takes a share only from the road of its place, as the
+   caller names that road; that the caller's name for it is true is outside this file. Someone who reads no road, and can put a share of its own on every road
+   before the true ones arrive, is the far end of the pad that is then taken
+   (`review5_a_first_pad_is_made_with_whoever_filled_every_place`). The print says two ends hold
+   one pad. It does not say who they are. Contact does, and so does a growth round: its stamp is
+   under a pad already held, and is made by the end that drew the new pad, in the call that
+   makes its shares.
 
 ## What the lock makes plain, because nothing else is in the way
 
 This is the only cryptography on the wire.
 
 - **If one party watches every road and there was never contact, there is no secrecy at all.**
-- **A first meeting over roads alone is not proof of who is there.** Someone who controls every
-  road at that moment can stand in the middle.
+- **A first meeting over roads alone is not proof of who is there.** Someone who can put a share
+  on every road at that moment can be the far end, or stand in the middle, without reading any
+  road (condition 5).
 - **There is no signature anyone can check.** A sealed message proves its origin to the one party
   who shares the pad. For something a whole group must be able to check, the lock offers only a
   count of witnesses: the author seals it to several canonical servers, and each seals its word
   to each reader. That is trust in the servers.
 - **Naming a record by its digest is outside the lock.** A digest is a hash.
 - **What an outsider on a road still sees:** that a message was sent, its kind (a message, a
-  stamp or a confirmation, so growth rounds are visible), its length, the running count of
-  messages and of bytes in each direction, and the pad's name. Stamped data travels in the
-  clear by design. The lock hides the content of sealed messages and nothing else. A tag is
+  stamp, a round's stamp or a confirmation, so growth rounds are visible), its length, the running count of
+  messages and of bytes in each direction, and the pad's name. Ordinary stamped data travels in
+  the clear by design; a growth round's stamped bytes are the new pad and do not travel. The lock hides the content of sealed messages and nothing else. A tag is
   masked by a value that is uniform but for one value in `2^61` having double weight, so what a
   tag reveals is not exactly nothing: it is bounded by about `2^-60`.
 - **A late message is a lost message.** If B arrives before A, A is refused. The layer above must
@@ -153,8 +314,9 @@ This is the only cryptography on the wire.
 - **An attacker can close a pad** by sending 65,536 bad messages, about 3 megabytes. That costs the
   pair their pad, not their secrets. Line noise counts the same as attack, so a road without its
   own checksum will close a pad over time.
-- **Tampering with one road while a pad is made voids that pad.** The prints differ, the receivers
-  close, nothing is accepted, and the round must be run again.
+- **Tampering with one road while a pad is made voids that pad.** The prints differ. Each
+  receiver closes or never confirms, nothing is sealed and nothing is accepted, and the round
+  must be run again.
 - **Anyone who can deliver one packet can prevent a FIRST pad, indefinitely, at no cost.** Before
   any pad exists a share cannot be checked, and one false share voids the round. The lock cannot
   tell who sent it. Contact does not have this weakness.
@@ -168,10 +330,13 @@ This is the only cryptography on the wire.
 2. Two orders of arrival, with or without repeats, that give different pads; or a pad that exists
    before its last share.
 3. A sealed message that opens twice; two messages sealed under one pad byte; a pad byte used both
-   as key and as mask; a message accepted before the prints matched.
+   as key and as mask; a message sealed or accepted before the prints matched.
 4. A message the writer did not seal that the reader opens, more often than the bound.
-5. An input to `open`, `check`, `load` or `Joiner::add` that makes the reference panic, loop or
-   spend pad; or a stored state that loads and then accepts what it should not.
+5. An input to `open`, `check`, `load`, `Joiner::add`, `take_stamped` or `split_round` that
+   makes the reference panic, loop or spend pad; or a stored state in pieces of two saves that
+   loads; or a growth round admitted by anything but its own stamp; or an end that holds a
+   growth round's pad it neither drew nor checked a round stamp for; or two rounds under one
+   name, made by two ends that kept their roles and never used a name of their own twice.
 6. A place in the reference where a byte comes from anywhere but the pad or the message.
 7. A sentence in this document that promises more than the reference and the cited theorems give.
 
@@ -179,20 +344,24 @@ This is the only cryptography on the wire.
 
 - **In:** shares as they arrive, each with its pad, index, count and reported road; messages to seal.
 - **Out:** sealed bytes, or a refusal: `PadSpent`, `Replayed`, `Forged`, `Malformed`,
-  `NotForThisPad`, `Closed`, `Conflict`, `Unconfirmed`, `NotReady`. The reason is for the node itself. Sending it back down
+  `NotForThisPad`, `Closed`, `Conflict`, `Unconfirmed`, `NotReady`, `Damaged`, `WrongTake`,
+  `WrongRoad`, `Unfit`. The reason is for the node itself. Sending it back down
   the road would tell an attacker the receiver's counters.
 - **Kept by the node:** its pads and counters. Nothing else.
 
 ## What it is not yet
 
-- Sound by any record. Three hostile reviews: two breaks, then four faults. Version 4 has had a
-  fourth review only if `reports/ATTACK_REPORT_4.md` is present.
-- Stated in Lean beyond constraint 1. OWED: the forgery bound of constraint 4, and a link between
+- Sound by any record. Eight hostile reviews: two breaks, then four faults, three, four, two
+  breaks again, in what the answers to the fifth had added, then two overstated claims, and
+  then two more. Version 9 has had a ninth review only if `reports/ATTACK_REPORT_9.md` is
+  present.
+- Stated in Lean beyond constraint 1. OWED: the forgery bound of constraint 4, the print bound of constraint 5, and a link between
   the Lean group and the reference's bytes.
 - Sized: pad per pair per year.
-- Supplied with randomness, erasure, durable counters, or road checking. Each is named above.
-- Hardened. The tag comparison and the modular reduction avoid data-dependent branches and
-  division, as written; what a compiler makes of them has not been examined.
+- Supplied with randomness, erasure, durable and atomic storage, a small record for its counters,
+  or road checking. Each is named above.
+- Hardened. The tag comparison, the modular reduction and the field multiplication avoid
+  data-dependent branches and division, as written; what a compiler makes of them has not been examined.
 
 ## Prior art: this is not a new lock
 
@@ -224,7 +393,7 @@ the record of how it was broken and what was changed.
 ## Credits
 
 Vernam (1917) and Shannon (1949), the one-time pad and perfect secrecy. Wegman and Carter (1981),
-the unconditional authenticator. Dolev, Dwork, Waarts and Yung (1993), secrecy over several roads.
+the one-time authenticator. Dolev, Dwork, Waarts and Yung (1993), secrecy over several roads.
 Maurer (1993), why two parties on one watched road cannot do it. Hellerstein and Alvaro, the CALM
 theorem. The hostile reviewer of version 1, for the forgery.
 

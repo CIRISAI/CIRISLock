@@ -1,5 +1,5 @@
 name = "CIRISLock"
-defaultTargets = ["Lock"]
+defaultTargets = ["Lock", "Link"]
 
 [[require]]
 name = "mathlib"
@@ -8,3 +8,6 @@ rev = "4bbdccd9c5f862bf90ff12f0a9e2c8be032b9a84"
 
 [[lean_lib]]
 name = "Lock"
+
+[[lean_lib]]
+name = "Link"

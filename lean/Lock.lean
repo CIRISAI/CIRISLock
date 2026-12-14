@@ -7,9 +7,10 @@ so are strings of bytes). A secret `s` is split into `n + 1` shares: `n` random 
 `r : Fin n → G`, and a last one, `s - ∑ r`.
 
   * `join_split`       all the shares add back to the secret;
-  * `last_share_bij`   for a FIXED choice of every random share but one, the last share
-                       runs over the whole group exactly once as that one share does:
-                       so the last share is uniform, whatever the secret;
+  * `last_share_bij`   for any `s`, `x ↦ s - x` runs over the whole group exactly once.
+                       Read `s` as the secret less every random share but one, all of them
+                       FIXED, and `x` as that one: the last share is then uniform, whatever
+                       the secret. That reading is not a statement of this file;
   * `views_equinumerous`  hide one RANDOM share `j`. For two secrets `s` and `s'` there is
                        a bijection of the random choices (`shiftEquiv`) under which every
                        other share, the last included, is unchanged.

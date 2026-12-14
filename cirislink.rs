@@ -1,4 +1,4 @@
-//! CIRISLink, reference, version 9. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 10. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
@@ -38,8 +38,12 @@
 //! blind read found no break and no fault, and that a proven end was let forget the name of
 //! the round that made its secret, so that it answered a "frozen" with "dropped". Version 9
 //! keeps the name beside every secret a first round made, and a round's name ends in its
-//! splitter's bit (`RoundJoin` refuses any other). Every read so far was blind and made for
-//! this page; none has come from outside. Every attack the reference CAN refuse is a
+//! splitter's bit (`RoundJoin` refuses any other). An eighth blind read found no break and no
+//! fault. It found that the page did not say that an end which opens a round's confirmation
+//! may not drop the round (the code refused it; `open_round` clears the mark), nor when a
+//! round's name is stored beside its state. Version 10 states both, and that a secret traded
+//! at contact allows no session without it from the trade on. Every read so far was blind and
+//! made for this page; none has come from outside. Every attack the reference CAN refuse is a
 //! test below.
 //!
 //! `cirislock.rs` rests on no hard problem. THIS FILE DOES. Everything it derives rests on
@@ -115,7 +119,9 @@
 //!   - an end answers a given offer's fresh bytes once, and an initiator looks only at proofs
 //!     made for the attempt its half was opened on (the reply's, and a moved responder's next
 //!     frame). Otherwise a network that repeats an
-//!     offer can close the attempt;
+//!     offer can close the attempt. An end remembers the fresh bytes it has answered for as
+//!     long as an attempt may last, and need not store them: after that, or after a stop, a
+//!     repeated offer is answered again, at that cost and no other;
 //!   - the rest of the transcript names both devices; the caller picks the secret by the peer
 //!     it names;
 //!   - the two ends of an attempt agree what kind it is (a session, or the confirmation of a
@@ -136,16 +142,23 @@
 //!   - each share of a round is taken only from the road it was sent on: `RoundJoin::add` is
 //!     told which road a share came by, and the caller knows that from the device that handed
 //!     it over;
-//!   - an end that is `proven()` holds no session with that device that did not confirm here;
+//!   - an end that is `proven()` holds no session with that device that did not confirm here,
+//!     and an end whose secret was traded at contact (`strong()`) holds none from the trade on,
+//!     proven or not: the two devices run one session before they part;
 //!   - a round's name ends in its splitter's bit: 0 when the device whose name sorts first,
-//!     byte by byte, split it, and 1 otherwise (`RoundJoin` refuses any other); a device never
+//!     byte by byte, split it, and 1 otherwise (`RoundJoin` refuses any other). One name sorts
+//!     before another by its bytes, compared from the first, and a name that is the start of
+//!     a longer one sorts first; a device never
 //!     gives two of its own rounds one name with a peer, so no two rounds of a pair share one;
 //!   - the three messages of a clear ("frozen", "kept", "dropped") are signed by the device that
 //!     sends them and name the round. Beside every secret a first round made, for as long as it
 //!     holds it, proven or not, the caller keeps that round's name, and believes a message only
 //!     from the far device. A "frozen" is answered by `answer_clear` on the secret that round
-//!     made, whatever its state; an end that holds neither a secret nor a joiner of the round
-//!     answers "dropped" and gives its joiner up. Every end that drops a round's value or
+//!     made, whatever its state; an end that holds no secret of the round gives its joiner
+//!     up, if it has one, and then answers "dropped". The caller stores a round's name in one
+//!     write with the state `from_round` made, before anything made under it is sent, and a
+//!     dropped round's name in the write that deletes the state, before "dropped" leaves. A
+//!     device takes no first round from a peer while it holds a secret for it. Every end that drops a round's value or
 //!     answers "dropped" records the round's name and never joins that round afterward. An end
 //!     freezes when the caller's time has passed with nothing confirmed under the value,
 //!     measured from the later of its making and the last thaw. An end
@@ -2287,4 +2300,112 @@ mod tests {
     }
     const PARTED_WITH_REUSE: [u64; 3] = [122, 434, 1140];
 
+    /// The eighth read (reports/LINK_REPORT_8.md), the claims' G1: an end that opened its own
+    /// offer for a round's confirmation has sent a proof for the round, and may not drop the
+    /// round until a session has confirmed again. `open_round` clears the mark as
+    /// `answer_round` does. The reader ran the reference without that line and parted a pair.
+    #[test]
+    fn review8_an_end_that_opened_a_rounds_confirmation_may_not_drop_the_round() {
+        let (mut a, mut b) = pair();
+        a.hold_round([5; 32]).unwrap(); b.hold_round([5; 32]).unwrap();
+        let (ka, kb) = run(&mut a, &mut b, false, X, b"t", NONE);          // a clean session: either may drop now
+        assert!(ka.is_some() && ka == kb);
+        // A offers the round's confirmation, B answers, A opens and its proof leaves; A gives up
+        let pa;
+        let (mut ab, _pb) = b.answer_round(b"fresh-a-2.......", b"fresh-b-2.......", b"t").unwrap();
+        { let (_aa, p) = a.offer_round(b"fresh-a-2.......").unwrap().open_round(b"fresh-b-2.......", b"t").unwrap(); pa = p; }
+        assert_eq!(a.void_round(), Err(Refusal::Pending));                 // its proof for the round is out
+        assert_eq!(ab.accept(&pa), Ok(None)); assert_eq!(ab.finish(), Ok(None)); store(&b);   // B mixes the round in
+        // the next clean session finds the mixed value and confirms both at one key
+        let (ka, kb) = run(&mut a, &mut b, false, X, b"t2", NONE);
+        assert!(matches!(ka, Some(Some(_))) && ka == kb);
+    }
+
+    /// The same read, the claims' G2: one name sorts before another by its bytes, compared from
+    /// the first, and a name that is the start of a longer one sorts first.
+    #[test]
+    fn review8_a_name_that_starts_another_sorts_first() {
+        let take = |name: u64, from: &[u8], to: &[u8]| {
+            let shares = round_split(name, &bytes(40), &[bytes(41).to_vec(), bytes(42).to_vec()]).unwrap();
+            let mut j = RoundJoin::new(name, 3).unwrap();
+            for (i, s) in shares.iter().enumerate() { j.add(i as u16, s).unwrap(); }
+            j.take_first(from, to, &three_roads()).map(|_| ())
+        };
+        // "ab" starts "abc" and sorts first: its rounds take even names, the other's odd ones
+        assert_eq!(take(8, b"ab", b"abc"), Ok(()));
+        assert_eq!(take(7, b"ab", b"abc"), Err(Refusal::Malformed));
+        assert_eq!(take(7, b"abc", b"ab"), Ok(()));
+        assert_eq!(take(8, b"abc", b"ab"), Err(Refusal::Malformed));
+        // a shorter name that is not the start of the other sorts by its first byte that differs
+        assert_eq!(take(8, b"ab", b"b"), Ok(()));
+        assert_eq!(take(8, b"b", b"ab"), Err(Refusal::Malformed));
+    }
+
+    /// The same read, the machine's G1: the layer above stores a round's name in ONE write with
+    /// the state `from_round` made. A stop then leaves both or neither, and an end that holds a
+    /// secret can always name the round that made it. (The reader's history, a state stored and
+    /// then a stop before its name, had a proven end answer "dropped":
+    /// reports/link8_machine_tests.rs.)
+    #[test]
+    fn review8_a_rounds_name_is_stored_in_one_write_with_its_state() {
+        type Stored = Option<(Vec<u8>, u64)>;                               // the one record: state and name
+        fn hear_frozen(store_: &mut Stored, r: u64) -> Said {
+            let Some((state, name)) = store_.clone() else { return Said::Dropped };   // no secret of any round
+            if name != r { return Said::Dropped; }
+            match Secret::load(&state).unwrap().answer_clear() {
+                Clear::Kept(_) => Said::Kept,
+                Clear::Unsaved(_) => unreachable!("a loaded state is a stored one"),
+                Clear::Dropped => { *store_ = None; Said::Dropped }
+            }
+        }
+        let v = round_value(&[0x44u8; 32], b"ctx-of-round-8");
+        // a stop before the one write: nothing is stored, and nothing was sent under the value
+        let mut y_store: Stored = None;
+        assert_eq!(hear_frozen(&mut y_store, 8), Said::Dropped);
+        // the one write, then a session in which Y is proven and X's last proof is lost
+        let mut y = Secret::from_round(v).unwrap(); y_store = Some((y.save(), 8));
+        assert_eq!(y_store.as_ref().map(|rec| rec.1), Some(8));             // from its first write the record names the round
+        let mut x = Secret::from_round(v).unwrap(); store(&x);
+        let (ky, kx) = run(&mut y, &mut x, false, X, b"s1", [false, true, true]);
+        assert!(ky.is_some() && kx.is_none() && y.proven() && !x.proven());
+        y_store = Some((y.save(), 8));                                      // every later write keeps the name
+        drop(y);                                                            // Y stops; its record is whole
+        x.freeze().unwrap(); store(&x);
+        assert_eq!(hear_frozen(&mut y_store, 8), Said::Kept);               // Y names the round and keeps the value
+        x.heard_kept(); assert!(!x.frozen());
+        assert_eq!(hear_frozen(&mut y_store, 6), Said::Dropped);            // another round: Y holds nothing of it
+        assert!(y_store.is_some());                                         // and that changes nothing Y holds
+    }
+
+    /// Condition 5, first bullet: fresh bytes that are unique but can be guessed, such as a
+    /// counter, part the two ends for good. An attacker asks B for a round's confirmation in
+    /// A's name with the bytes A will use next, keeps B's proof, and gives it to A's later half.
+    /// (The fifth read's test, reports/link5_claims_tests.rs, brought into the reference.)
+    #[test]
+    fn review8_fresh_bytes_that_can_be_guessed_part_the_pair() {
+        let (mut a, mut b) = pair();
+        let (ka, kb) = run(&mut a, &mut b, false, X, b"t0", NONE);
+        assert!(ka.is_some() && ka == kb);
+        let r = bytes(10); a.hold_round(r).unwrap(); b.hold_round(r).unwrap(); store(&a); store(&b);
+        let next_a: &[u8] = b"a counter 000007";                            // A has never used it, and anyone can guess it
+        // the attacker, in A's name, asks B for the round's confirmation with those bytes
+        let q = { let (_h, q) = b.answer_round(next_a, b"b round fresh 77", b"t").unwrap(); q };
+        // a session: B confirms and finishes, A's confirmation is lost; B may then drop the round
+        { let o = a.offer(b"a counter 000006").unwrap();
+          let (mut hb, _pb) = b.answer(b"a counter 000006", b"b sess fresh 066", X, b"t").unwrap();
+          let (_ha, pa) = o.open(b"b sess fresh 066", X, b"t").unwrap();
+          assert_eq!(hb.accept(&pa), Ok(None)); hb.finish().unwrap(); }
+        store(&b); assert_eq!(b.void_round(), Ok(())); store(&b);
+        // A offers the round with its next bytes; the attacker answers with B's old proof
+        store(&a);
+        { let (mut ha, _) = a.offer_round(next_a).unwrap().open_round(b"b round fresh 77", b"t").unwrap();
+          assert_eq!(ha.accept(&q), Ok(None)); assert_eq!(ha.finish(), Ok(None)); }
+        store(&a);
+        // A mixed the round at a value B has stepped past and dropped it from: no session confirms again
+        for i in 0..6u8 {
+            let t = [b't', i];
+            assert_eq!(run(&mut a, &mut b, false, X, &t, NONE), (None, None));
+            assert_eq!(run(&mut b, &mut a, false, X, &t, NONE), (None, None));
+        }
+    }
 }

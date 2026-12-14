@@ -57,7 +57,11 @@ WHAT IS NOT MODELLED.
   - Which round an end holds. A round has no name in the model: whenever both ends hold a
     round, its confirmation may confirm. In the reference two ends that hold different values
     never confirm one, which is the hash's work. So the model has every history the reference
-    has, and more.
+    has, and more. What the proofs say of the reference also rests on one fact this file does
+    not state: at one value an end holds at most one round. `void_round` needs the mark that
+    only a finished session sets, a finished session steps the value, and no older state is
+    loaded. So two ends at one position here hold one value there, and where one end is behind
+    by a round, the round it holds is the one the other mixed.
   - A first round as such: its value is a chain's start like any other.
   - The limit on bad proofs in one attempt, which acts as a loss.
   - The reference never saves the flag that lets a round be dropped; here it is kept.
@@ -2106,8 +2110,9 @@ theorem dropped_stays {s t : S} (st : Step s t) (x : Bool) (hd : s.dropped x = t
     t.dropped x = true := by
   cases st <;> simp_all [upd] <;> split <;> simp_all
 
-/-- **Nor one the far end could still prove**: once an end has dropped, the far end is never
-proven in any state reachable from there. -/
+/-- **Nor one the far end could still prove**: once an end has dropped, the far end is not
+proven after the next step. With `dropped_stays` and `never_drops_a_proven_value` the same
+holds in every state reachable from there; that is not stated here as a theorem. -/
 theorem never_proven_after {s t : S} (r : Reach s) (st : Step s t) (x : Bool)
     (hd : s.dropped x = true) : t.proven (!x) = false :=
   never_drops_a_proven_value (Reach.step r st) x (dropped_stays st x hd)

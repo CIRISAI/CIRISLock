@@ -6,7 +6,8 @@ Nothing in this note has been run. The design of the first cut is locked:
 
 *The file in `design/` is CIRISVerify's FSD-009 as it stood at the lock, 14 December 2026, byte
 for byte: SHA-256 `a1005509b847281d4e8aa39e509c9946a848d46d8d6097fbdff8f93f76170a17`. It is
-changed in CIRISVerify and copied here with its new digest.*
+changed in CIRISVerify and copied here with its new digest. It was written against link
+version 9 (`history/cirislink_v9.rs`); link version 10 changes no code of the session part.*
 
 ## The rule of the division
 
@@ -158,8 +159,8 @@ between them (FSD-009). It has no round, no clear and no pad, and it writes no r
 
 | Piece | Where | State |
 |---|---|---|
-| the lock's operations | this repository | reference, version 11; not hardened software |
-| the link's operations | this repository | reference, version 9; not hardened software |
+| the lock's operations | this repository | reference, version 12; not hardened software |
+| the link's operations | this repository | reference, version 10; not hardened software |
 | the traded secret in every transit session, and its stored slot | CIRISVerify | design locked (FSD-009); not built |
 | the frames of FSD-009, and no session without the link where a slot exists | CIRISEdge | not started |
 | the kernel's answers marked "not written" above | CIRISKernel | not started |

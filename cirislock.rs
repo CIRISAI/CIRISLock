@@ -1,4 +1,4 @@
-//! CIRISLock, reference, version 11. Standard library only. No hash, no key exchange, no signature.
+//! CIRISLock, reference, version 12. Standard library only. No hash, no key exchange, no signature.
 //!
 //! Version 1 let a message choose where its authenticator key was read from (reports/ATTACK_REPORT_1.md).
 //! Version 2 fixed that and was broken again (reports/ATTACK_REPORT_2.md): its tag covered the ciphertext,
@@ -65,10 +65,19 @@
 //! answers them: a first pad rests on no one party having seen or filled every road, and the
 //! argument below is stated for a changer that did not; `Joiner::new` refuses a length of zero
 //! or above MAX_PAD; and the page says the rest.
+//! An eleventh review (reports/ATTACK_REPORT_11.md) found no break and no fault. It found that
+//! the count of tries in the print's argument followed one history, where a print that opens
+//! and differs closes its end and the tries at the other end may be made knowing when; that
+//! the lists of conditions left out a stored state someone else can read and a growth round
+//! whose every road one party saw; that nothing said when an end takes shares as a first pad
+//! and when as a growth round, in what order a round's pad and the states are stored, or who
+//! names a pad both ends' bytes went into. Version 12 answers them: the count takes a close at
+//! any try, and the bound is the larger for it; and the page says the rest.
 //! Every attack the reference CAN refuse is a test below. Five cannot be refused by any code
 //! here and are conditions instead: random strings that are not random; a state loaded from an
-//! older save; a stored state that someone else can write; storage that keeps what was wiped;
-//! and a first pad each of whose places someone else filled or saw.
+//! older save; a stored state that someone else can read or write; storage that keeps what was
+//! wiped; and a pad made over roads every one of which one party saw or, for a first pad,
+//! filled.
 //!
 //! Operations: `split`, `Joiner::{new, growth, add, take, take_stamped}`, `pads`,
 //! `SendPad::{confirm, seal, stamp, split_round, close, save, load}`,
@@ -187,18 +196,30 @@
 //! weights, a round's stamp among them, move either case by less than one part in 2^30. So one
 //! try confirms with probability at most (b + 4) / 2^128.
 //!   HOW MANY TRIES. A try refused because its tag fails changes nothing at the end but its
-//! failure count, and shows the changer only that it was refused. Fix the changer's play and
-//! follow the history in which every try is refused until one confirms: each try in it is then
-//! a function of what the changer has seen, and the chance that a given try confirms is at most
-//! the one-try figure. So the chance that any try confirms is at most the number of tries times
-//! that figure. An end refuses at most MAX_FAILS tries, the last of which closes it, and opens
-//! at most one; a stop before a refusal was stored gives one more. So when two pads have one
-//! length (the joiner fixes it before it takes a share) and differ in ANY bit, the chance that
-//! EITHER end confirms is at most 2 (MAX_FAILS + 1 + s) (b + 4) / 2^128, where s is the number
-//! of such stops at either end. That is at most (MAX_FAILS + 1 + s) (N / 8 + 8) / 2^128 for a
-//! pad of N bytes: with s below 2^15, below 2^-94 for a pad of 1 MiB and below 2^-84 at the
-//! cap, whatever the changer's computing. The tag is very likely worth more than this
-//! count allows it, since a try that confirms must also pass a tag under a slot whose one
+//! failure count, and shows the changer only that it was refused. A try that opens and is not
+//! the end's print closes the end (`Conflict`): the end takes nothing more, and the changer
+//! may see that it closed, and at which try. Every other answer an end gives (`Replayed`,
+//! `Malformed`, `NotForThisPad`) is fixed by the header and by counters the changer knows.
+//! Let n be the most tries one end is given: MAX_FAILS refused, the last of which closes it,
+//! one opened, and one more for each stop before a refusal or a close was stored. So
+//! n = MAX_FAILS + 1 + s, for s such stops at either end. Let c be the number of those stops
+//! that lost a close: that end then comes back open.
+//!   Fix the changer's play. A history is the tries made so far and which of them closed an
+//! end. In the history in which every try is refused, each try is a function of what the
+//! changer has seen, and there are at most 2n. A try that closes its end starts another
+//! history. The tries after it are functions of what the changer has seen and of that
+//! history, and the history is fixed, so each is again a function of what the changer has
+//! seen. A try is made after at most 1 + c closes, since two closes that were stored leave
+//! no end open. A try in a history is fixed by its place among at most 2n and, for each
+//! close before it, by that close's place or by there being none: so over all histories
+//! there are fewer than (2n + 1)^(2 + c) tries. Whatever history the two ends are in when a
+//! try confirms, that try is one of these, and the chance that a given one confirms is at
+//! most the one-try figure. So when two pads have one length (the joiner fixes it before it
+//! takes a share) and differ in ANY bit, the chance that EITHER end confirms is at most
+//! (2n + 1)^(2 + c) (b + 4) / 2^128, which is (2n + 1)^(2 + c) (N / 16 + 4) / 2^128 for a pad
+//! of N bytes: with s below 2^15 and no close lost, below 2^-76 for a pad of 1 MiB and below
+//! 2^-66 at the cap, whatever the changer's computing. The tag is very likely worth more than
+//! this count allows it, since a try that confirms must also pass a tag under a slot whose one
 //! genuine tag was over another print; the bound does not count on that.
 //! The same game is counted exactly on a field of 16 elements, over every pad, in the test
 //! `review8_the_print_game_with_any_header_and_a_try_at_each_end`.
@@ -206,7 +227,7 @@
 //! whoever makes the tries; K and W to be used for nothing but the print; and the mask bytes
 //! and key slot of each sealed print to be used for nothing else. It does not rest on what a
 //! tag proves: in the game every try is counted as opened, and the count of tries allows for
-//! every try a tag refuses. It DOES rest on the masks and the key slots hiding the prints. Someone who held the mask of one sealed print from each end would read
+//! every try a tag refuses and for a close at any try. It DOES rest on the masks and the key slots hiding the prints. Someone who held the mask of one sealed print from each end would read
 //! both prints and name their difference.
 //! (A stored state's check is keyed by p. It never travels: it is in the store, which this
 //! argument does not reach.) An end that never opens the far print at all, because its key
@@ -229,8 +250,8 @@ pub const SLOT_EVERY: usize = 256;
 /// Shortest joined pad, in bytes: the print's 32, and two key slots with their mask each way.
 pub const MIN_PAD: usize = KEY + 4 * SLOT_EVERY;
 /// Longest joined pad, in bytes. The print's bound grows with the pad: at this cap, when two
-/// pads differ in any bit, either end confirms with probability below 2^-84, counting every
-/// try an end is given (the print's argument, above).
+/// pads differ in any bit, either end confirms with probability below 2^-66, counting every
+/// try an end is given and a close at any of them (the print's argument, above).
 pub const MAX_PAD: usize = 1 << 30;
 
 const SEALED: u8 = 0;
@@ -255,10 +276,12 @@ pub enum Refusal {
     NotForThisPad,
     /// this half of the pad is closed for good: too many forged messages were received, this
     /// end's own receiver closed, the caller closed it, or an earlier call found this end's
-    /// own receiver holding a different pad (that call returned `Conflict`)
+    /// own receiver holding a different pad (that call returned `Conflict`). A receiver that
+    /// itself met a different print answers `Conflict`, not this, from then on
     Closed,
     /// two different shares for one place; a joiner whose pad was already taken; a print that
-    /// opened and is not this end's own; or the first `seal`, `stamp` or `split_round` after
+    /// opened and is not this end's own, and every later `open`, `check` and `take_stamped`
+    /// on that receiver; or the first `seal`, `stamp` or `split_round` after
     /// this end's own receiver met such a print, which closes the sending half as well
     Conflict,
     /// the pad has not been confirmed yet
@@ -350,7 +373,9 @@ impl Joiner {
     /// refuses. The end that made the round needs no joiner: it drew the new pad itself
     /// (`SendPad::split_round`). Whether a round is a first one or a growth round is the
     /// caller's to say and nothing here can tell: a caller that builds a first pad's joiner for
-    /// a growth round gets a first pad, as good as its roads and no better.
+    /// a growth round gets a first pad, as good as its roads and no better. So an end that
+    /// holds a confirmed pad with a peer takes shares in that peer's name only through this,
+    /// and makes a first pad with that peer again only on its own person's act.
     /// Terms that no round can have are refused here, before a share is held: a pad shorter
     /// than `MIN_PAD`, or shares that are together longer than a stamp can cover
     /// (`MAX_LEN - ROUND_HEAD` bytes). `split_round` makes no such round.
@@ -2196,5 +2221,68 @@ mod review10 {
         assert_eq!(Joiner::new(1, 2, 0).err(), Some(Refusal::Malformed));
         assert!(Joiner::new(1, 2, MAX_PAD).is_ok() && Joiner::new(1, 2, 32).is_ok());
         assert!(Joiner::growth(1, u16::MAX, 1 << 40).is_err());
+    }
+}
+
+#[cfg(test)]
+mod review11 {
+    //! The eleventh review's tests (reports/ATTACK_REPORT_11.md, reports/attack11_tests.rs), kept.
+    use super::*;
+    fn stream(seed: u64, n: usize) -> Vec<u8> {
+        let mut x = seed; (0..n).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) as u8 }).collect()
+    }
+    fn pair(seed: u64, bytes: usize) -> ((SendPad, RecvPad), (SendPad, RecvPad)) {
+        let (mut a, mut b) = (pads(77, Role::A, stream(seed, bytes)).unwrap(), pads(77, Role::B, stream(seed, bytes)).unwrap());
+        let (ca, cb) = (a.0.confirm().unwrap(), b.0.confirm().unwrap());
+        assert_eq!(b.1.open(&ca), Ok(vec![])); assert_eq!(a.1.open(&cb), Ok(vec![]));
+        (a, b)
+    }
+    /// A stamp tried on a joiner of another count times length is refused on its own length,
+    /// and on a joiner of its own terms that is not yet full it waits. Neither is counted, and
+    /// its own joiner then takes it.
+    #[test]
+    fn review11_a_stamp_on_a_joiner_of_other_terms_is_refused_uncounted() {
+        let ((mut a_s, a_r), (_, mut b_r)) = pair(500, 8192);
+        let mine = stream(501, 1200);
+        let (sh, st) = a_s.split_round(&a_r, 2000, &mine, &[stream(502, 1200)]).unwrap();
+        let other = split(2000, &stream(503, 1100), &[stream(504, 1100), stream(505, 1100)]).unwrap();
+        let mut jo = Joiner::growth(2000, 3, 1100).unwrap(); for x in &other { jo.add(x.index, x).unwrap(); }
+        assert_eq!(jo.take_stamped(&mut b_r, &st), Err(Refusal::Malformed));
+        assert_eq!(b_r.fails(), 0);
+        let mut jt = Joiner::growth(2000, 2, 1200).unwrap();
+        jt.add(sh[0].index, &sh[0]).unwrap();
+        assert_eq!(jt.take_stamped(&mut b_r, &st), Err(Refusal::NotReady));
+        assert_eq!(b_r.fails(), 0);
+        jt.add(sh[1].index, &sh[1]).unwrap();
+        assert_eq!(jt.take_stamped(&mut b_r, &st), Ok(mine));
+    }
+    /// The reader stores the pad a round gave it before its own state (README condition 3).
+    /// The other order loses the round at a stop between the two. This order loses nothing:
+    /// the older state takes the same stamp again and gives the same pad.
+    #[test]
+    fn review11_a_rounds_pad_is_stored_before_the_readers_state() {
+        // the reader's state first, then a stop before the pad is stored: the round is lost
+        let ((mut a_s, a_r), (_, mut b_r)) = pair(510, 8192);
+        let mine = stream(511, 1056);
+        let (sh, st) = a_s.split_round(&a_r, 2002, &mine, &[stream(512, 1056)]).unwrap();
+        let mut jb = Joiner::growth(2002, 2, 1056).unwrap(); for x in &sh { jb.add(x.index, x).unwrap(); }
+        let got = jb.take_stamped(&mut b_r, &st).unwrap();
+        let saved = b_r.save();
+        drop(got); drop(jb);
+        let mut b_r2 = RecvPad::load(&saved).unwrap();
+        let mut again = Joiner::growth(2002, 2, 1056).unwrap(); for x in &sh { again.add(x.index, x).unwrap(); }
+        assert_eq!(again.take_stamped(&mut b_r2, &st), Err(Refusal::Replayed));
+        assert_eq!(again.take(), Err(Refusal::WrongTake));
+        // the pad first, then a stop before the reader's state is stored: nothing is lost
+        let ((mut a_s, a_r), (_, mut b_r)) = pair(520, 8192);
+        let older = b_r.save();
+        let mine = stream(521, 1056);
+        let (sh, st) = a_s.split_round(&a_r, 2004, &mine, &[stream(522, 1056)]).unwrap();
+        let mut jb = Joiner::growth(2004, 2, 1056).unwrap(); for x in &sh { jb.add(x.index, x).unwrap(); }
+        let got = jb.take_stamped(&mut b_r, &st).unwrap(); // stored now, under the round's name
+        drop(b_r);                                          // the stop
+        let mut b_old = RecvPad::load(&older).unwrap();
+        let mut again = Joiner::growth(2004, 2, 1056).unwrap(); for x in &sh { again.add(x.index, x).unwrap(); }
+        assert_eq!(again.take_stamped(&mut b_old, &st), Ok(got));
     }
 }

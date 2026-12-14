@@ -57,6 +57,9 @@ WHAT IS NOT MODELLED.
     random bytes, and is the randomness's work, assumed here. A made-up value that hits nothing
     is in the model: it is a pair no half of the other end ever has.
   - Other peers. The third part has two ends; "does nothing else" is with this peer.
+  - The flag that says a secret was traded at contact. It changes nothing in the machine.
+  - Role order in the first part: `never_parted` gives the clean session with one end as the
+    initiator; `never_parted_with_rounds` gives it in both orders.
 -/
 
 namespace Link

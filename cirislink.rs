@@ -1,4 +1,4 @@
-//! CIRISLink, reference, version 5. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 6. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
@@ -13,18 +13,22 @@
 //! said it could not; and a stored state carried no check, so damage looked like a copy.
 //! Version 4 answers those and what else that read found: a stored state ends with a check
 //! against accidents; a round's joiner makes the context itself, from the report it is given,
-//! and says whether the round is a first or a later one. A fourth blind read found no break
-//! and no fault. It found sentences that said more than was so, and things an implementer
-//! needs that were not written down. Version 5 answers those: it changes no derivation but the
-//! label of a round's context, which no longer carries a version.
-//! The same read broke one thing, in the order of the messages and not in any derivation. An
-//! initiator opened its half of an attempt when the reply came, however late. By then the end
+//! and says whether the round is a first or a later one. A fourth blind read broke one thing,
+//! in the order of the messages and not in any derivation. It also found sentences that said
+//! more than was so, and things an implementer needs that were not written down; for those,
+//! version 5 changes no derivation but the label of a round's context, which no longer carries
+//! a version. What it broke: an initiator opened its half of an attempt when the reply came, however late. By then the end
 //! that made the reply's proof could have given the attempt up and finished another, and a
 //! proof for a round made before that was still accepted: one end mixed the round at a value
 //! the other had stepped past, and the two never confirmed again. Version 5: each end's fresh
 //! bytes are an input of their own, an initiator's half exists from the moment its fresh bytes
 //! do (`Secret::offer`), and it holds the secret until it is opened or given up. A proof is
 //! then accepted only in a half that was already there when the proof was made.
+//! A fifth blind read found no break and one fault: `finish` marks a first round's value proven
+//! after a round's confirmation as after a session, and the page said only a session did. It
+//! found the argument for the rule above worded for more than is so, two caller rules a network
+//! that repeats an offer needs, and things an implementer needs that were not written. Version 6
+//! answers those, and its stored state says whether the secret was traded at contact.
 //! Every attack the reference CAN refuse is a test below.
 //!
 //! `cirislock.rs` rests on no hard problem. THIS FILE DOES. Everything it derives rests on
@@ -69,7 +73,8 @@
 //!   prk          = H(mid, 04 || transcript)       transcript: the initiator's fresh bytes,
 //!                                                 the responder's, each after its length in
 //!                                                 8 bytes, then what the caller gave
-//!   mixed     v' = H(mid, 05)                     only where x is a round's value
+//!   mixed     v' = H(H(H(v, 03 || 01), r), 05)    r: a round's value; `mid` of a round's
+//!                                                 confirmation, in a session's search too
 //!   session key  = H(prk, 10)
 //!   proof        = H(prk, 11 || role)
 //!   a round's value = H(H(C, joined), 07 || context)   C: thirty-two bytes of 06
@@ -87,8 +92,13 @@
 //!     value is not, and goes through the exchange's own derivation first), and the exchange
 //!     tells each device which device is at the other end;
 //!   - each end gives EVERY attempt, a round's confirmation included, fresh bytes of its own:
-//!     uniform, at least 16, and never used before. An end that uses its fresh bytes twice can
-//!     be made to accept a proof whose maker has since moved, and that can part the two ends;
+//!     at least 16, drawn at random when the offer or the answer is made, and known to nobody
+//!     before they are sent. Bytes that are only unique, such as a counter, are not enough. An
+//!     end whose fresh bytes are used twice, or can be guessed, can be made to accept a proof
+//!     whose maker has since moved, and that can part the two ends;
+//!   - an end answers a given offer's fresh bytes once, and an initiator looks only at proofs
+//!     that came with the reply its half was opened on. Otherwise a network that repeats an
+//!     offer can close the attempt;
 //!   - the rest of the transcript names both devices; the caller picks the secret by the peer
 //!     it names;
 //!   - the two ends of an attempt agree what kind it is (a session, or the confirmation of a
@@ -213,14 +223,18 @@ const KIND_ROUND: u8 = 1;
 pub const SEARCH: usize = 4;
 /// Different proofs an attempt will refuse before it closes. Each costs 20 trial values. A
 /// proof it has already refused, and its own proof sent back to it, are refused at no cost and
-/// are not counted, so a network that repeats THIS attempt's frames closes nothing: in one
-/// attempt an honest far end makes at most one proof that does not match. Proofs replayed from
-/// earlier attempts are different proofs and are counted like any other.
+/// are not counted. A network that repeats THIS attempt's frames closes nothing, so long as an
+/// end answers one offer's fresh bytes once and an initiator looks only at the proofs of the
+/// reply it opened on: in one attempt an honest far end then makes at most one proof that does
+/// not match. An offer repeated and answered each time gives proofs of other attempts. Proofs
+/// replayed from earlier attempts are different proofs and are counted like any other.
 pub const MAX_TRIES: u8 = 4;
 /// Bytes of a saved state.
-pub const STATE: usize = 76;
+pub const STATE: usize = 77;
 /// Bytes of a saved state before its check.
-const STATE_BODY: usize = 68;
+const STATE_BODY: usize = 69;
+/// The number of the stored layout, its first byte.
+const LAYOUT: u8 = 5;
 /// The key of a stored state's check: public, and used for nothing else.
 const K_STATE: [u8; 32] = [8u8; 32];
 /// Fewest bytes an exchange may give.
@@ -276,7 +290,7 @@ pub enum Refusal {
     Closed,
     /// the bytes do not have the shape asked for
     Malformed,
-    /// a stored state whose check fails: storage damaged it
+    /// a stored state whose check fails, or of another length: storage damaged it or wrote it in part
     Damaged,
     /// there is no round held
     NoRound,
@@ -314,6 +328,9 @@ pub struct Secret {
     proven: bool,
     /// no round was mixed in since the last session that confirmed: both ends are on one chain
     settled: bool,
+    /// the secret was traded at contact (`trade`), not made by a first round (`from_round`).
+    /// Nothing changes it: not a step, not a round mixed in, not holding or dropping one
+    strong: bool,
     /// the state as it stands was handed out by `save`, or came from `load`
     saved: std::cell::Cell<bool>,
 }
@@ -323,9 +340,11 @@ impl Drop for Secret { fn drop(&mut self) { wipe(&mut self.value); if let Some(r
 /// the secret it borrows. The half exists from here on. THE RULE IT KEEPS: a proof is accepted
 /// only in a half that was already there when the proof was made. The responder makes its proof
 /// after it was shown the offer's fresh bytes; the initiator makes its own after it was shown
-/// the responder's; and each proof is over both. So while either end waits in a half, the far
-/// end has no proof of its making that any other half accepts, and cannot have moved since it
-/// made the proof this half is waiting for. Dropping an offer gives the attempt up for good:
+/// the responder's; and each proof is over both. Fresh bytes nobody knew before they were sent
+/// make "after it was shown them" mean "after the half existed". So while either end waits in a
+/// half, the far end has no proof of its making that any other half accepts. Since it made the
+/// proof this half is waiting for, the far end has moved only inside this same attempt: on a
+/// proof this end made for it, and by finishing it. Dropping an offer gives the attempt up for good:
 /// its fresh bytes are never used again. (lean/Link.lean, third part: with halves opened at
 /// different times, two ends with no half open are a pair its simpler model reaches.)
 pub struct Offer<'a> { s: &'a mut Secret, kind: u8, fresh: Vec<u8> }
@@ -355,11 +374,11 @@ impl Secret {
         let mut v = [0u8; 32];
         for i in 0..32 { v[i] = mine[i] ^ theirs[i]; }
         if all_zero(&v) { return Err(Refusal::Malformed); }
-        Ok(Secret { value: v, round: None, round_clear: false, proven: false, settled: true, saved: std::cell::Cell::new(false) })
+        Ok(Secret { value: v, round: None, round_clear: false, proven: false, settled: true, strong: true, saved: std::cell::Cell::new(false) })
     }
     /// The value of a FIRST round (`round_value`) between two devices that hold nothing for each
-    /// other. It is a secret only once `proven()`: once a session has confirmed under it and been
-    /// finished. Until then nothing says the far end holds the
+    /// other. It is a secret only once `proven()`: once one attempt under it, a session or the
+    /// confirmation of a later round, has confirmed and been finished. Until then nothing says the far end holds the
     /// same value. It is TRIED first in every session with that device, because one lost proof
     /// leaves the far end proven and this end not, and the next session repairs that. It is
     /// never dropped or replaced by this end alone: the far end may have proven it. An end that
@@ -368,14 +387,17 @@ impl Secret {
     /// ends.
     pub fn from_round(value: [u8; 32]) -> Result<Secret, Refusal> {
         if all_zero(&value) { return Err(Refusal::Malformed); }
-        Ok(Secret { value, round: None, round_clear: false, proven: false, settled: true, saved: std::cell::Cell::new(false) })
+        Ok(Secret { value, round: None, round_clear: false, proven: false, settled: true, strong: false, saved: std::cell::Cell::new(false) })
     }
     /// One attempt has confirmed under this secret and been finished. That says some device holds the same value.
     /// It does not say which: after a first round, whoever was on every road can be that device.
     pub fn proven(&self) -> bool { self.proven }
+    /// The secret was traded at contact: its two devices have met. A secret a first round made
+    /// is not strong, and no later round makes it so.
+    pub fn strong(&self) -> bool { self.strong }
 
     /// The INITIATOR's half of a session, from the moment its fresh bytes exist. `fresh` MUST be
-    /// uniform and never used before, at least `MIN_FRESH` bytes; it is what this end sends to
+    /// drawn at random now and known to nobody before it is sent, at least `MIN_FRESH` bytes; it is what this end sends to
     /// ask for the session. No proof is made yet. The offer borrows the secret until it is
     /// opened or dropped, so an end with an offer out does nothing else with this secret: to
     /// answer the far end's offer it gives its own up, and a reply to an offer that was given
@@ -393,7 +415,8 @@ impl Secret {
         Ok(Offer { s: self, kind: KIND_ROUND, fresh: fresh.to_vec() })
     }
     /// The RESPONDER's half of a session: answer an offer. `theirs` is the fresh bytes of the
-    /// offer; `mine` MUST be uniform and never used before, at least `MIN_FRESH` bytes; `x` is
+    /// offer; `mine` MUST be drawn at random now and known to nobody before it is sent, at least
+    /// `MIN_FRESH` bytes; an end answers one offer's fresh bytes once; `x` is
     /// what the exchange gave both ends, at least `MIN_X` bytes; `transcript` is everything else
     /// both ends saw. Returns this end's proof, made under its current value, to send with
     /// `mine`. The proof is sent whether or not the far end's has been seen: it is what lets an
@@ -434,8 +457,8 @@ impl Secret {
     /// proof this end had made for the round. The far end has one half at a time, so its half
     /// that could have accepted one of those is over, and its fresh bytes are never used again;
     /// and it had not mixed the round, or its proof would not have matched the unmixed value.
-    /// A state that was loaded is never clear: whether a proof left before it was saved is
-    /// unknown.
+    /// A state that was loaded is never clear: whether a proof for the round left after the
+    /// stored state was written is unknown, because making a proof changes nothing stored.
     pub fn void_round(&mut self) -> Result<(), Refusal> {
         if self.round.is_none() { return Err(Refusal::NoRound); }
         if !self.round_clear { return Err(Refusal::Pending); }
@@ -452,7 +475,7 @@ impl Secret {
     /// public, so it is no defence against anyone who can write the store.
     pub fn save(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(STATE);
-        out.extend_from_slice(&[4u8, self.proven as u8, self.round.is_some() as u8, self.settled as u8]);
+        out.extend_from_slice(&[LAYOUT, self.proven as u8, self.round.is_some() as u8, self.settled as u8, self.strong as u8]);
         out.extend_from_slice(&self.value);
         let mut r = self.round.unwrap_or([0u8; 32]);
         out.extend_from_slice(&r); wipe(&mut r);
@@ -462,19 +485,20 @@ impl Secret {
         out
     }
     pub fn load(b: &[u8]) -> Result<Secret, Refusal> {
-        if b.len() != STATE { return Err(Refusal::Malformed); }
+        // a state of another length is one that storage wrote in part, or damaged
+        if b.len() != STATE { return Err(Refusal::Damaged); }
         let mut c = hmac(&K_STATE, &b[..STATE_BODY]);
         // the check guards against accidents only: this comparison need hide nothing
         let good = c[..STATE - STATE_BODY] == b[STATE_BODY..]; wipe(&mut c);
         if !good { return Err(Refusal::Damaged); }
         // a round is held only by an end that is settled: every step that unsettles drops it
-        if b[0] != 4 || b[1] > 1 || b[2] > 1 || b[3] > 1 || (b[2] == 1 && b[3] == 0) { return Err(Refusal::Malformed); }
-        let mut value = [0u8; 32]; value.copy_from_slice(&b[4..36]);
-        let mut r = [0u8; 32]; r.copy_from_slice(&b[36..68]);
+        if b[0] != LAYOUT || b[1] > 1 || b[2] > 1 || b[3] > 1 || b[4] > 1 || (b[2] == 1 && b[3] == 0) { return Err(Refusal::Malformed); }
+        let mut value = [0u8; 32]; value.copy_from_slice(&b[5..37]);
+        let mut r = [0u8; 32]; r.copy_from_slice(&b[37..69]);
         // an all-zero value is a wiped one, not a secret; a round is held exactly when flagged
         if all_zero(&value) || (b[2] == 1) == all_zero(&r) { return Err(Refusal::Malformed); }
         let round = if b[2] == 1 { Some(r) } else { None };
-        Ok(Secret { value, round, round_clear: false, proven: b[1] == 1, settled: b[3] == 1, saved: std::cell::Cell::new(true) })
+        Ok(Secret { value, round, round_clear: false, proven: b[1] == 1, settled: b[3] == 1, strong: b[4] == 1, saved: std::cell::Cell::new(true) })
     }
 }
 
@@ -687,7 +711,9 @@ pub struct Road { pub relays: Vec<Relay>, pub met: Vec<bool>, pub shaped: Vec<bo
 
 /// True when the report shows no one owner on two roads. It asks for at least two roads, at
 /// least one relay on each, every hop between devices that have met, every hop shaped, no device
-/// on two roads and no owner on two roads. A device that belongs to one of the two ends' own
+/// twice in the report, on two roads or on one, and no owner on two roads. Two devices have met
+/// when they hold a secret traded at contact (`Secret::strong`); a secret a first round made
+/// does not make them met. A device that belongs to one of the two ends' own
 /// owners is counted like any other. The report is trusted input: this is a function of what
 /// it says, and of nothing else. Two owner names that are one party are two owners to it.
 pub fn exclusive(roads: &[Road]) -> bool {
@@ -769,6 +795,57 @@ mod tests {
         (ki, kr)
     }
     const NONE: [bool; 3] = [false, false, false];
+
+    #[test]
+    fn review5_strong_is_set_by_a_trade_alone_and_nothing_changes_it() {
+        let (mut a, mut b) = pair();
+        assert!(a.strong() && b.strong());
+        run(&mut a, &mut b, false, X, b"s1", NONE);
+        a.hold_round(bytes(5)).unwrap(); b.hold_round(bytes(5)).unwrap();
+        run(&mut a, &mut b, true, b"", b"r1", NONE);
+        run(&mut a, &mut b, false, X, b"s2", NONE);
+        assert!(a.strong() && Secret::load(&a.save()).unwrap().strong());
+        let (mut c, mut d) = (Secret::from_round(bytes(7)).unwrap(), Secret::from_round(bytes(7)).unwrap());
+        store(&c); store(&d);
+        assert!(!c.strong());
+        run(&mut c, &mut d, false, X, b"s1", NONE);
+        c.hold_round(bytes(8)).unwrap(); d.hold_round(bytes(8)).unwrap();
+        run(&mut c, &mut d, true, b"", b"r1", NONE);
+        run(&mut c, &mut d, false, X, b"s2", NONE);
+        assert!(c.proven() && !c.strong() && !Secret::load(&c.save()).unwrap().strong());
+    }
+
+    #[test]
+    fn review5_a_first_rounds_value_is_proven_by_a_rounds_confirmation_too() {
+        // Its proofs are under the value, so a confirmed and finished round's confirmation proves
+        // it as a session does. It gives no key.
+        let (mut c, mut d) = (Secret::from_round(bytes(7)).unwrap(), Secret::from_round(bytes(7)).unwrap());
+        c.hold_round(bytes(8)).unwrap(); d.hold_round(bytes(8)).unwrap();
+        let (kc, kd) = run(&mut c, &mut d, true, b"", b"r1", NONE);
+        assert_eq!((kc, kd), (Some(None), Some(None)));
+        assert!(c.proven() && d.proven());
+    }
+
+    /// The network delivers one offer five times, and the responder answers each copy with new
+    /// fresh bytes, giving its last half up each time. Four of the five proofs are honest and
+    /// refused, so they are counted, and the attempt closes. The two caller rules of condition 5
+    /// keep that from happening: answer an offer's fresh bytes once, and look only at the proof
+    /// that came with the reply the half was opened on.
+    #[test]
+    fn review5_a_repeated_offer_closes_an_attempt_unless_the_caller_rules_are_kept() {
+        let fresh = |k: u8| -> Vec<u8> { let mut f = FR.to_vec(); f[0] = k; f };
+        let (mut a, mut b) = pair();
+        let mut proofs = Vec::new();
+        for k in 0..5u8 { let (half, p) = b.answer(FI, &fresh(k), X, b"t").unwrap(); proofs.push(p); drop(half); }
+        {
+            let (mut ai, _) = a.offer(FI).and_then(|o| o.open(&fresh(0), X, b"t")).unwrap();
+            for p in &proofs[1..] { assert_eq!(ai.accept(p), Err(Refusal::Unconfirmed)); }
+            assert_eq!(ai.accept(&proofs[0]), Err(Refusal::Closed));
+        }
+        // kept: the half looks only at the proof of the reply it was opened on
+        let (mut ai, _) = a.offer(FI).and_then(|o| o.open(&fresh(0), X, b"t")).unwrap();
+        assert_eq!(ai.accept(&proofs[0]), Ok(None));
+    }
 
     #[test]
     fn two_ends_in_step_get_one_key_and_move_on() {
@@ -1228,7 +1305,7 @@ mod tests {
         assert!(ka.is_some() && ka == kb);
         let good = a2.save();
         assert_eq!(good.len(), STATE);
-        assert_eq!(Secret::load(&good[..STATE - 1]).err(), Some(Refusal::Malformed));
+        assert_eq!(Secret::load(&good[..STATE - 1]).err(), Some(Refusal::Damaged)); // a state written in part
         // damage: every single bit of a stored state
         for bit in 0..STATE * 8 {
             let mut bad = good.clone(); bad[bit / 8] ^= 1 << (bit % 8);
@@ -1239,15 +1316,17 @@ mod tests {
         let reseal = |b: &mut Vec<u8>| { let c = hmac(&K_STATE, &b[..STATE_BODY]); b[STATE_BODY..].copy_from_slice(&c[..STATE - STATE_BODY]); };
         let mut ok = good.clone(); reseal(&mut ok); assert_eq!(ok, good);
         let mut bad = good.clone(); bad[0] = 3; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
-        let mut bad = good.clone(); bad[40] = 1; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed)); // a round with no flag
+        let mut bad = good.clone(); bad[41] = 1; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed)); // a round with no flag
         let mut bad = good.clone(); bad[2] = 1; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed)); // a flag with no round
         let mut bad = good.clone(); bad[3] = 2; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
-        let mut bad = good.clone(); for x in bad[4..36].iter_mut() { *x = 0; } reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
+        let mut bad = good.clone(); bad[4] = 2; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
+        let mut bad = good.clone(); bad[0] = 4; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed)); // the layout before the flag
+        let mut bad = good.clone(); for x in bad[5..37].iter_mut() { *x = 0; } reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
         // a round held by an end that is not settled: no secret reaches that state
         assert_eq!(good[3], 0);
-        let mut bad = good.clone(); bad[2] = 1; bad[36] = 9; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
+        let mut bad = good.clone(); bad[2] = 1; bad[37] = 9; reseal(&mut bad); assert_eq!(Secret::load(&bad).err(), Some(Refusal::Malformed));
         // and a writer who makes the check again can leave any state that has the shape of one
-        let mut theirs = good.clone(); theirs[4] ^= 1; reseal(&mut theirs); assert!(Secret::load(&theirs).is_ok());
+        let mut theirs = good.clone(); theirs[5] ^= 1; reseal(&mut theirs); assert!(Secret::load(&theirs).is_ok());
         // the round was mixed and no session has confirmed since: no new round yet, and a loaded
         // state remembers that
         assert_eq!(b.hold_round(bytes(6)), Err(Refusal::Unsettled));
@@ -1597,7 +1676,7 @@ mod tests {
     #[test]
     fn the_same_network_parts_an_end_that_uses_its_fresh_bytes_twice() {
         // The same driver, with callers that take up an old offer again. It finds what the
-        // fourth read found, in about one history in 270: these are the first three seeds of
+        // fourth read found, in about one history in 370 (54 of 20,000): these are the first three seeds of
         // 20,000 on which the two ends were parted.
         for seed in PARTED_WITH_REUSE { assert!(!staggered_history(seed, 200, true), "seed {seed}"); }
         if let Some(n) = std::env::var("LINK_REUSE_SEARCH").ok().and_then(|v| v.parse::<u64>().ok()) {

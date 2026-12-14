@@ -6,7 +6,7 @@ roads. Everything it derives rests on HMAC-SHA256, under four stated assumptions
 HMAC-SHA256 as a whole and two about SHA-256 beneath it. Nothing it derives is
 information-theoretic. Only the split of a round is.**
 
-*Version 11, 14 December 2026. Version 1 was read blind and broken: one relay, with the other
+*Version 12, 14 December 2026. Version 1 was read blind and broken: one relay, with the other
 roads cut off, chose the value an end joined (`reports/LINK_REPORT_1.md`,
 `history/cirislink_v1_broken.rs`). Version 2 answered that. A second blind read, by two readers,
 found no break and three faults: a round held and not saved before its proof left could be lost
@@ -59,9 +59,16 @@ could confirm the round at one end in that device's name and part the two for go
 no fault, and that a fact the Lean results rest on was stated wrongly, though what it supports
 holds (`reports/LINK_REPORT_9.md`, `history/cirislink_v10.rs`). Version 11 runs a round's
 confirmation inside a session, with that session's exchange transcript in its own, and states
-the fact as a reader ran it. No derivation and no code outside the tests changed. Every read so
-far was blind and made for this page; none has come from outside. The reference is `cirislink.rs`: one file beside the lock's, which it uses for a round's split
-and join, the standard library only, 58 tests of its own (117 with the lock's).
+the fact as a reader ran it. No derivation and no code outside the tests changed. A tenth blind
+read, by two readers, found no break and no fault. Both found that version 11 credited the
+session's exchange transcript with what the session's keys do: the transcript is made from the
+wire, and a copier that reads the wire computes it (`reports/LINK_REPORT_10.md`,
+`history/cirislink_v11.rs`). Version 12 says a round's frames travel sealed and authenticated
+under the session's keys, and that against a copier constraint 9 rests on that session's cipher
+too. It also brings stale sentences up to date. Again no derivation and no code outside the
+tests changed. Every read so far was blind and made for this page; none has come from
+outside. The reference is `cirislink.rs`: one file beside the lock's, which it uses for a round's split
+and join, the standard library only, 60 tests of its own (123 with the lock's).
 `lean/Link.lean` proves its step rule for any number of sessions, its round rule for any
 number of rounds taken one after another, that with halves opened at different times two
 ends with no half open are a pair the simpler model reaches, and that the clear never drops a value the far end
@@ -91,7 +98,7 @@ Any of them may also be **a copier**: it holds a copy of one device's secret.
 
 - **PRF.** Under a uniform 32-byte key nobody else holds, the output of HMAC-SHA256 cannot be told from
   a random function's.
-- **DUAL.** Under 32-byte keys the attacker knows, any number of them, the outputs of
+- **DUAL.** Under 32-byte keys the attacker knows or chooses as it goes, any number of them, the outputs of
   HMAC-SHA256 on one message that is uniform, secret and of a known length cannot be told from
   random. This is HMAC as a dual PRF with keys of one length, the case analysed by Backendal,
   Bellare, Günther and Scarlata ("When Messages are Keys", 2023). It is used in three places: the
@@ -115,7 +122,7 @@ neither follows from the two above.
   `D` after it has seen proofs made under `j`: the end that split a round holds its value at
   once, and nothing stops it from opening an attempt before the other end has every share. So
   the assumption is stated for differences chosen as the attacker goes: for a secret uniform
-  `j`, the values `H(C, j XOR D)`, for differences `D` it picks one after another, each after
+  `j`, the values `H(C, j XOR D)`, for distinct differences `D` it picks one after another, each after
   seeing whatever was made from the ones before, cannot be told from independent random
   values. DUAL is stated for one message and does not give this, and the paper named above
   does not cover it. In terms of the primitive: `j` fills 32 bytes of the block that SHA-256's
@@ -152,15 +159,17 @@ there is one message whose output is used, and it is the secret input alone. (`a
 round's confirmation, `H(H(H(v, 03 || 01), r), 05)` for a round's value `r`, also when an end
 looks for a far end that mixed from inside a session. The transcript and the context, which
 an attacker may choose, enter under keys that an attacker without the secret does not hold. A
-copier holds `v` and so `kx`, and constraint 2 says what it still lacks. What an attacker on one
+copier holds `v` and so `kx`. In a session, constraint 2 says what it still lacks. A round's
+confirmation has no `x` of its own, and there the copier lacks only the session's keys (below). What an attacker on one
 road chooses is a change to a share: that enters as a change to the message under `C`, which
 everyone holds, and is what the related-inputs assumption is for. A state's check is made from
 the stored state and kept beside it: whoever reads the check reads the secret. It catches a
 state that storage damaged or wrote in part. It does not catch an older state put back whole.
 An end that looks at a proof
-tries 20 values: its own, whose keys were made when the attempt opened, the 4 that follow, and
+computes 20 values: its own, whose keys were made when the attempt opened, the 4 that follow, and
 the 15 it would hold had a round been mixed in: `step^a(mixed(step^b v, r))` for every `a` and
-`b` with `a + b` at most 4.
+`b` with `a + b` at most 4. In a round's confirmation, and in a session with no round held, the
+15 count for nothing, so 5 are tried.
 
 | operation | what it does |
 |---|---|
@@ -172,7 +181,7 @@ the 15 it would hold had a round been mixed in: `step^a(mixed(step^b v, r))` for
 | `attempt.finish()` | only if confirmed: gives the session key, replaces the value by `step` of itself, overwrites the old one |
 | `round_split`, `RoundJoin` | `split` and `Joiner` of `cirislock.rs` for 32 bytes: one share for each road, and each share taken only from the road it arrived by. Place `i` is road `i` of the report. The joiner makes the context itself, from its own round and the report it is given, and refuses a report with another number of roads. `take_first` gives a first round's secret; `take_later` holds a later round's value in the secret it is for |
 | `round_context`, `round_value` | what was joined, bound to the round's name, whether it is a first round or a later one, the two devices (the one that split the round first) and the whole road report: every relay of every road, in the report's order, and what the report says of every hop |
-| `Secret::from_round(value)` | the value of a first round; a value of all zeros is refused, as `hold_round` refuses one. It is not strong. It is a secret only after one attempt under it, a session or the confirmation of a later round, has confirmed and been finished. Until then it is tried first in every session and is never dropped by one end alone: the clear ends it at both ends |
+| `Secret::from_round(value)` | the value of a first round; a value of all zeros is refused, as `hold_round` refuses one. It is not strong. It is a secret only after an attempt under it has confirmed and been finished. Under the caller's rules that attempt is a session, since a later round's confirmation runs inside one. Until then it is tried first in every session and is never dropped by one end alone: the clear ends it at both ends |
 | `freeze`, `answer_clear`, `heard_kept`, `heard_dropped` | the clear (below). `freeze` refuses a secret that is proven or strong (`Kept`); a frozen secret refuses `offer`, `offer_round`, `answer`, `answer_round`, `hold_round` and `take_later` (`Frozen`, where no other refusal of the call comes first). `answer_clear` keeps a secret that is proven or strong, once `save` has handed out its state as it stands (`Unsaved` until then; whether the bytes were stored the reference cannot see), and drops any other, a frozen one too. `heard_kept` thaws a frozen secret; `heard_dropped` drops a frozen one and keeps any other |
 | `hold_round`, `offer_round`, `answer_round`, `offer.open_round`, `void_round` | a later round is held, confirmed under the old secret and the new value together by an attempt of its own kind, offered, answered and opened as a session is, and then replaces the value by `mixed`. Its confirmation gives no session key. No new round is held until a session has confirmed and been finished after the last one was mixed in. That guard is the one the proof of the round rule is made under. A reviewer ran the reference without it and found no failure (`reports/LINK_REPORT_3.md`); it is kept so that the reference is the machine the proof is about. `void_round` drops the held round only when a session has confirmed and been finished since this end last took the round or made a proof for it, as responder or as initiator; until then it refuses (`Pending`). The mark that allows it is set when a session finishes while a round is held, and cleared by `hold_round`, by `answer_round`, by `offer.open_round` and by `load` |
 | `exclusive(report)` | true when the report shows at least two roads, at least one relay on each, lists of hops met and shaped one longer than the road's relays, every hop between devices that have met, every hop shaped, no device twice in the report and no owner on two roads. Two devices have met when they hold a strong secret: one a first round made does not make them met |
@@ -197,15 +206,18 @@ frame that carries a proof, so that both ends give the same bytes. The order on 
    proof.
 
 A round's confirmation runs in the same order, inside a session the two devices hold. Its
-messages travel under that session's keys, and its transcript is both ends' fresh bytes, then
-that session's exchange transcript, which names both devices. So the exchange tells each device
-which device is at the other end, for a round as for a session (constraint 3). A round's
-confirmation run outside a session has nothing but the secret to say who is at the far end. A
-copier of one device's secret that is on every road of the round, or on every road but one with
-its own share first on that one, can then confirm the round at one end in that device's name,
-and the two are parted for good
+offer, reply and proofs travel sealed and authenticated under that session's keys, and an end
+takes them only from that session. Its transcript is both ends' fresh bytes, then that session's
+exchange transcript. The exchange told each device which device is at the other end
+(constraint 3), and the session's keys keep everyone else out of the round. The transcript alone
+does not: it is made from what crossed the wire, and a copier of one device's secret that reads
+the wire computes it. So against a copier on every road of the round, or on every road but one
+with its own share first on that one, what holds is the integrity of the session's cipher,
+which is outside the four assumptions. A round's confirmation whose frames travel outside the
+session's keys has nothing but the secret to say who is at the far end: the copier confirms the
+round at one end in the other device's name, and the two are parted for good
 (`review9_a_round_confirmed_outside_a_session_lets_a_copier_part_the_pair`,
-`review9_a_round_confirmed_inside_a_session_parts_nothing`).
+`review10_a_copier_that_reads_the_transcript_parts_the_pair_unless_the_session_keys_keep_it_out`).
 
 **A proof is accepted only in a half that was already there when the proof was made.** The
 responder made its proof after it was shown the offer's fresh bytes. The initiator made its own
@@ -240,7 +252,9 @@ it has dropped, or for which it has answered "dropped". It joins no first round 
 splitter under that name or a lower one. So what it keeps is bounded: two names for each
 peer. It stores a round's name in one
 write with the state `from_round` made, before anything made under that state is sent: no
-secret a first round made is ever stored without its round's name. It stores a dropped round's
+secret a first round made is ever stored without its round's name. That record carries a check
+of its own, or one check covers the name and the state together: a name that storage damaged
+would answer its own round's "frozen" with "dropped". It stores a dropped round's
 name in the write that deletes the state, before "dropped" leaves, and where it held no state
 of the round it stores the name before "dropped" leaves all the same. It believes a clear's
 message only when the far device signed it, never its own reflected back. A "frozen" for a
@@ -343,7 +357,7 @@ version is not part of anything derived.
 | 6 | **A device taken later opens no session whose value it has stepped past.** | `finish` overwrites the value. | ASSUMED: PRF (under it `step` is one-way). *Conditions:* storage and memory forget what was overwritten; the session key itself is dropped when the session ends. A link that stays up is one session. The reference wipes the buffers it allocates and not the copies a compiler leaves on the stack. A saved state it hands out is the caller's to wipe. |
 | 7 | **Any shares but one say nothing of what a round joins**, whatever the computing of whoever holds them. | XOR split, as constraint 1 of the lock. | PROVED (`lean/Lock.lean`), *given* random strings that are uniform, independent and used once. From a generator stretched from a seed it rests on that generator. This is the one claim on this page that rests on no assumption about computing. |
 | 8 | **A round makes a secret only when both ends joined the same bytes for the same round, roads and devices.** A share altered on its road, or a report that differs in anything, gives two values, and nothing confirms. Whoever is on one road fills one place and no other. Against the bounded attacker on any road. | `round_value` binds the context; `RoundJoin::add` refuses a share that names another road's place; the first attempt that confirms under the value is its confirmation. | ASSUMED: DUAL, PRF, and the two further assumptions above (collisions, related inputs). RUN: `a_first_round_over_three_roads_makes_a_secret_only_when_both_hold_one_value`, `whoever_is_on_one_road_fills_one_place_and_no_other`. *Condition:* the caller knows which road a share arrived by. |
-| 9 | **A later round is mixed in by both ends or, in the end, by neither.** Whoever is on every road of a later round can void it and cannot part the two ends: the bounded attacker, a copier of one device's secret too, since a round's confirmation runs inside a session whose exchange names both devices. | Its proofs are under the old secret with the round's value as `x`. An end that mixed alone is found by the other's next `accept` in a session. A round is dropped only after a session has confirmed on the unmixed value and been finished: the far end made that session's proof after every proof this end had made for the round, in a half that was shown fresh bytes drawn for that session, so its half that could have accepted one of those is over. | The first sentence is PROVED for any history of any number of rounds, each a round whose value both ends hold (`lean/Link.lean`: `never_parted_with_rounds`, `drop_is_safe`, `settled_means_followed`), and, with halves that open at different times, at every state where neither end has a half open (`async_quiet_reach`, which carries those three over to such states). A round dropped while the far end has a half open is covered from the next such state, and by no theorem at the moment of the drop. The second is about two ends whose values for a round differ, which the model leaves out: it is ASSUMED (PRF, collisions, related inputs: a proof for one value confirms nothing at the end that holds another, and none can be made for it) and RUN (`a_round_that_differs_at_the_two_ends_is_void_and_parts_nothing`). The reference takes no new round until a session has finished confirmed after the last was mixed in; the third theorem says the far end has then followed it, or is ahead by exactly the next round. RUN on the reference for every pattern of losses over a round and two sessions (`a_round_half_mixed_is_repaired_by_the_next_session`), over two rounds and two sessions (`no_new_round_is_taken_until_a_session_has_confirmed_after_the_last`), and `a_loaded_state_never_drops_a_round_the_far_end_may_have_mixed`. *Conditions:* as constraints 3 and 5: fresh bytes from each end in the transcript of a round's confirmation, and the state stored whenever it changes. Without the first, an end can confirm on a recorded proof, with no far end there at all: it then mixes alone a round the far end may never have held, and the two are parted for good. |
+| 9 | **A later round is mixed in by both ends or, in the end, by neither.** Whoever is on every road of a later round can void it and cannot part the two ends: the bounded attacker; a copier of one device's secret too, since a round's confirmation travels under the keys of a session whose exchange named both devices, and against a copier this rests also on the integrity of that session's cipher. | Its proofs are under the old secret with the round's value as `x`. An end that mixed alone is found by the other's next `accept` in a session. A round is dropped only after a session has confirmed on the unmixed value and been finished: the far end made that session's proof after every proof this end had made for the round, in a half that was shown fresh bytes drawn for that session, so its half that could have accepted one of those is over. | The first sentence is PROVED for any history of any number of rounds, each a round whose value both ends hold (`lean/Link.lean`: `never_parted_with_rounds`, `drop_is_safe`, `settled_means_followed`), and, with halves that open at different times, at every state where neither end has a half open (`async_quiet_reach`, which carries those three over to such states). A round dropped while the far end has a half open is covered from the next such state, and by no theorem at the moment of the drop. The second is about two ends whose values for a round differ, which the model leaves out: it is ASSUMED (PRF, collisions, related inputs: a proof for one value confirms nothing at the end that holds another, and none can be made for it) and RUN (`a_round_that_differs_at_the_two_ends_is_void_and_parts_nothing`). The reference takes no new round until a session has finished confirmed after the last was mixed in; the third theorem says the far end has then followed it, or is ahead by exactly the next round. RUN on the reference for every pattern of losses over a round and two sessions (`a_round_half_mixed_is_repaired_by_the_next_session`), over two rounds and two sessions (`no_new_round_is_taken_until_a_session_has_confirmed_after_the_last`), and `a_loaded_state_never_drops_a_round_the_far_end_may_have_mixed`. *Conditions:* as constraints 3 and 5: fresh bytes from each end in the transcript of a round's confirmation, and the state stored whenever it changes. Without the first, an end can confirm on a recorded proof, with no far end there at all: it then mixes alone a round the far end may never have held, and the two are parted for good. |
 | 10 | **From a round on, the secret is safe if either the old secret or that round's value was.** | `mixed` is derived from `mid`, which is HMAC keyed by the old value over the round's value. | ASSUMED: PRF where the old secret was safe; DUAL where only the round's value was, with related inputs where a copier that holds the old secret also altered a share of the round: each end's value then cannot be told from uniform by it (the hybrid under DUAL above), and it must not be able to make the proof under one from proofs under the other. It says nothing of what was said before that round. |
 
 ## What must be true, and what this part cannot check
@@ -353,7 +367,7 @@ version is not part of anything derived.
    that round, and given to no one but by the split. The reference takes them as input and
    cannot tell.
 2. **A secret has two copies.** Its saved state is the secret. It is in no backup and no sync. A
-   copied device is a copied secret, from then on. A copier can also run sessions with one end
+   copied device is a copied secret, from then on. A copied device, or a copier that can stand in the exchange, can also run sessions with one end
    until the other end is more than 4 steps behind, and then the real pair never confirms again.
    Two devices that can no longer confirm should take it as the sign of a copy, unless one of
    them lost its state or came back with an older one. A state that storage damaged or wrote
@@ -388,10 +402,15 @@ version is not part of anything derived.
    when it makes the offer or the answer. Nobody knows them before they are sent, and they are
    never used again: not for another offer, not for another answer. The reference takes them
    as input and cannot tell.
-   - Bytes that are unique but can be guessed, such as a counter, part the two ends for good:
-     an attacker asks for a round's confirmation in one end's name with that end's next bytes,
-     keeps the proof, and gives it to that end's later half
-     (`review8_fresh_bytes_that_can_be_guessed_part_the_pair`).
+   - Bytes that are unique but can be guessed, such as a counter, part the two ends for good
+     where the exchange adds nothing fresh of the initiator's own, as when the responder
+     encapsulates to the initiator's static key. An attacker gets one end's session proof for
+     the other end's next bytes; once that first end has mixed a round in, the attacker gives
+     the proof to the other end's later half, which finishes on the unmixed value and may then
+     drop the round
+     (`review10_guessable_session_bytes_part_the_pair_with_rounds_inside_a_session`). A caller
+     that runs a round's confirmation outside a session is open to the same with a round's
+     proof (`review8_fresh_bytes_that_can_be_guessed_part_the_pair`).
    - An end answers a given offer's fresh bytes once, and an initiator looks only at proofs
      made for the attempt its half was opened on: the reply's, and a moved responder's next
      frame. A frame that carries a proof carries the two fresh strings of its attempt, or
@@ -499,7 +518,7 @@ version is not part of anything derived.
   The copier holds that device's secrets with its neighbours, so it opens the hops the shares
   arrive by. A round heals against a copier that only holds the one secret and is on none of
   the round's roads. One that is on a road can void every round. It parts nothing, since it
-  cannot stand in the exchange of the session a round's confirmation runs inside.
+  cannot send under the keys of the session a round's confirmation runs inside.
 - **Everything said under a secret before an exclusive round was open to whoever held every road
   of the rounds before it.**
 - **Anyone who can drop messages, or send four different bad proofs, can make an attempt fail.**
@@ -515,7 +534,7 @@ version is not part of anything derived.
   can be seen.
 - **Whoever can ask for a round's confirmation holds a round in place.** An end that answers,
   or that opens its own offer on a reply, has sent a proof for the round, so it may not drop
-  the round until a session has confirmed again. The asker needs no secret. An end that means to drop a round does so when the session
+  the round until a session has confirmed again. The asker needs a session with that end. An end that means to drop a round does so when the session
   that allows it finishes, before it opens anything else.
 - **A session key covers the wire and nothing else.** What two devices say to each other and
   others then hold, sealed under other keys, is as open as those keys.

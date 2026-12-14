@@ -1,4 +1,4 @@
-//! CIRISLink, reference, version 11. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 12. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
@@ -46,23 +46,28 @@
 //! round's confirmation ran no exchange, so a copier of one device's secret on every road of a
 //! later round could confirm it at one end in that device's name and part the two. Version 11
 //! runs a round's confirmation inside a session, with that session's exchange transcript in its
-//! own; no derivation and no code changed. Every read so far was blind and
+//! own; no derivation and no code changed. A tenth blind read found no break and no fault, and
+//! that version 11 credited the transcript with what the session's keys do: a copier that
+//! reads the wire computes the transcript. Version 12 says a round's frames travel sealed and
+//! authenticated under the session's keys, and that against a copier constraint 9 rests on that
+//! session's cipher too. Every read so far was blind and
 //! made for this page; none has come from outside. Every attack the reference CAN refuse is a
 //! test below.
 //!
 //! `cirislock.rs` rests on no hard problem. THIS FILE DOES. Everything it derives rests on
 //! HMAC-SHA256 and on nothing else, under four assumptions: two about HMAC-SHA256 as a whole
-//! and two about SHA-256 beneath it.
+//! and two about SHA-256 beneath it. One claim rests on more: against a copier of one device's
+//! secret, a round's confirmation is kept from it by the cipher of the session it runs inside.
 //!   PRF: under a 32-byte key nobody else holds, its output cannot be told from a random
 //!     function's.
-//!   DUAL: under 32-byte keys the attacker knows, any number of them, its outputs on ONE message
+//!   DUAL: under 32-byte keys the attacker knows or chooses as it goes, any number of them, its outputs on ONE message
 //!     that is uniform, secret and of a length the attacker knows cannot be told from random.
 //!     This is HMAC as a dual PRF with keys of one length, the case analysed by Backendal,
 //!     Bellare, Guenther and Scarlata (2023). The secret message stands alone in its call: no
 //!     other byte is in it.
 //!   COLLISIONS: no two different inputs with one SHA-256 output are found. Two ends whose
 //!     values are not within each other's search then never confirm each other's proofs.
-//!   RELATED INPUTS: for a secret uniform `j`, the values H(C, j XOR D), for differences D an
+//!   RELATED INPUTS: for a secret uniform `j`, the values H(C, j XOR D), for distinct differences D an
 //!     attacker picks one after another, each after seeing whatever was made from the ones
 //!     before, cannot be told from independent random values. A share altered on its road
 //!     leaves the two ends of a round with `j` and `j XOR D`. Neither PRF nor DUAL gives this.
@@ -129,10 +134,12 @@
 //!     proof carries the two fresh strings of its attempt, or travels in the one handshake
 //!     that carried them;
 //!   - the rest of the transcript names both devices; the caller picks the secret by the peer
-//!     it names. A round's confirmation runs inside a session the two devices hold, and the
-//!     rest of its transcript is that session's exchange transcript: run outside one, a copier
-//!     of one device's secret on every road of the round can confirm it at the other end in
-//!     that device's name, and part the two;
+//!     it names. A round's confirmation runs inside a session the two devices hold: its offer,
+//!     reply and proofs travel sealed and authenticated under that session's keys, an end takes
+//!     them only from that session, and the rest of its transcript is that session's exchange
+//!     transcript. The transcript alone keeps no copier out, since it is made from the wire:
+//!     with the frames outside the session's keys, a copier of one device's secret on every road
+//!     of the round confirms it at the other end in that device's name, and parts the two;
 //!   - the two ends of an attempt agree what kind it is (a session, or the confirmation of a
 //!     round); an end that is offered a session answers a session, whether or not it holds a
 //!     round. The roles are fixed by the calls: the end that offers, the end that answers;
@@ -461,8 +468,9 @@ impl Secret {
         Ok(Secret { value: v, round: None, round_clear: false, proven: false, settled: true, strong: true, frozen: false, saved: std::cell::Cell::new(false) })
     }
     /// The value of a FIRST round (`round_value`) between two devices that hold nothing for each
-    /// other. It is a secret only once `proven()`: once one attempt under it, a session or the
-    /// confirmation of a later round, has confirmed and been finished. Until then nothing says the far end holds the
+    /// other. It is a secret only once `proven()`: once an attempt under it has confirmed and been
+    /// finished. Under the caller's rules that is a session, since a later round's confirmation
+    /// runs inside one. Until then nothing says the far end holds the
     /// same value. It is TRIED first in every session with that device, because one lost proof
     /// leaves the far end proven and this end not, and the next session repairs that. It is
     /// never dropped or replaced by this end alone: the far end may have proven it. An end that
@@ -664,7 +672,8 @@ impl Attempt<'_> {
     /// `Ok(Some(proof))`: the far end was ahead. This end HAS MOVED to its value, the attempt is
     ///   confirmed, and `proof` is this end's proof under the new value. Save, then send it.
     /// `Err(Unconfirmed)`: no match. NOTHING IN THE SECRET HAS CHANGED. The attempt has counted
-    ///   the proof, unless it had refused the same one before. The far end may be behind: it
+    ///   the proof, unless it had refused the same one before or it is this end's own proof sent
+    ///   back. The far end may be behind: it
     ///   will catch up from this end's proof and send a new one.
     /// On a confirmed attempt every later call is `Ok(None)` and looks at nothing.
     pub fn accept(&mut self, theirs: &[u8; 32]) -> Result<Option<[u8; 32]>, Refusal> {
@@ -2392,9 +2401,11 @@ mod tests {
         assert!(y_store.is_some());                                         // and that changes nothing Y holds
     }
 
-    /// Condition 5, first bullet: fresh bytes that are unique but can be guessed, such as a
-    /// counter, part the two ends for good. An attacker asks B for a round's confirmation in
-    /// A's name with the bytes A will use next, keeps B's proof, and gives it to A's later half.
+    /// Condition 5, first bullet, for a caller that runs a round's confirmation outside a
+    /// session: fresh bytes that are unique but can be guessed, such as a counter, part the two
+    /// ends for good. An attacker asks B for a round's confirmation in A's name with the bytes A
+    /// will use next, keeps B's proof, and gives it to A's later half. Inside a session the same
+    /// danger takes another route (`review10_guessable_session_bytes_part_the_pair_with_rounds_inside_a_session`).
     /// (The fifth read's test, reports/link5_claims_tests.rs, brought into the reference.)
     #[test]
     fn review8_fresh_bytes_that_can_be_guessed_part_the_pair() {
@@ -2452,11 +2463,12 @@ mod tests {
         }
     }
 
-    /// The same history with the round's confirmation run inside a session, its transcript
-    /// holding that session's exchange transcript. A runs it only in a session with the device
-    /// the exchange says is B; a copier that cannot stand in that exchange gives another
-    /// transcript, its proof matches nothing, and A mixes nothing. The round is void, and the
-    /// next session between A and B confirms.
+    /// What the session's transcript adds: a round's proofs made for one session's transcript
+    /// match nothing made for another's, so a round confirmed inside the session A holds with B
+    /// takes no proof made for any other session. It does not keep a copier out: a copier that
+    /// reads the wire computes the transcript of A's session with B
+    /// (`review10_a_copier_that_reads_the_transcript_parts_the_pair_unless_the_session_keys_keep_it_out`).
+    /// What keeps it out is that the round's frames travel under that session's keys.
     #[test]
     fn review9_a_round_confirmed_inside_a_session_parts_nothing() {
         let (mut a, mut b) = proven_pair();
@@ -2544,5 +2556,67 @@ mod tests {
         x.heard_kept(); store(&x);
         let (kx, ky) = run(&mut x, &mut y, false, X, b"s2", NONE);
         assert!(matches!(kx, Some(Some(_))) && kx == ky && x.proven());
+    }
+
+    /// The tenth read (reports/LINK_REPORT_10.md): the session's transcript is made from the
+    /// wire, and a copier of B's secret that reads it computes it. With the round's frames taken
+    /// by A from outside the session's keys, the copier, on every road of the round, confirms it
+    /// with A under that very transcript, and the two never confirm again. Under the caller's
+    /// rule the copier's frames never reach A's attempt: they are not under the session's keys.
+    #[test]
+    fn review10_a_copier_that_reads_the_transcript_parts_the_pair_unless_the_session_keys_keep_it_out() {
+        let (mut a, mut b) = pair();
+        let b_copy = b.save();                                       // the copier's copy of B, before S
+        let t_s: &[u8] = b"running hash of S's handshake on the wire, with the names A and B";
+        let (ka, kb) = run(&mut a, &mut b, false, X, t_s, NONE);     // session S, both finish
+        assert!(matches!(ka, Some(Some(_))) && ka == kb);
+        let mut c = Secret::load(&b_copy).unwrap();
+        c.value = step(&c.value);                                    // step is public
+        assert_eq!(c.value, a.value);
+        let r = [0x77u8; 32];                                        // the copier is on every road
+        a.hold_round(r).unwrap(); store(&a); c.hold_round(r).unwrap(); store(&c);
+        let (fa, fc): (&[u8], &[u8]) = (b"A round fresh 01", b"C round fresh 01");
+        let (mut hc, pc) = c.answer_round(fa, fc, t_s).unwrap();     // S's transcript, read off the wire
+        let (mut ha, pa) = a.offer_round(fa).unwrap().open_round(fc, t_s).unwrap();
+        assert_eq!(ha.accept(&pc), Ok(None));                        // A takes a frame from outside S's keys
+        assert_eq!(ha.finish(), Ok(None)); store(&a);
+        assert_eq!(hc.accept(&pa), Ok(None)); drop(hc);
+        for i in 0..6u8 {
+            assert_eq!(run(&mut a, &mut b, false, X, &[b's', i], NONE), (None, None));
+            assert_eq!(run(&mut b, &mut a, false, X, &[b'u', i], NONE), (None, None));
+        }
+    }
+
+    /// The same read: bytes that can be guessed part the pair with rounds run inside sessions,
+    /// where the exchange adds nothing fresh of the initiator's own (here B encapsulates to A's
+    /// static key, so its `x` and transcript are known before A opens). The attacker gets B's
+    /// session proof for A's next counter bytes; B mixes a round inside S, A's confirmation is
+    /// lost; A's later half takes the old proof, finishes on the unmixed value and drops the
+    /// round; the two never confirm again.
+    #[test]
+    fn review10_guessable_session_bytes_part_the_pair_with_rounds_inside_a_session() {
+        let (mut a, mut b) = pair();
+        let r = [0x66u8; 32]; a.hold_round(r).unwrap(); b.hold_round(r).unwrap(); store(&a); store(&b);
+        let (x_s, t_s): (&[u8], &[u8]) = (&[0x51; 32], b"S: names A,B; offer 0001; reply");
+        let (ka, kb) = { let o = a.offer(b"A counter 0000001").unwrap();
+            let (mut hb, pb) = b.answer(b"A counter 0000001", b"B random fresh 1", x_s, t_s).unwrap();
+            let (mut ha, pa) = o.open(b"B random fresh 1", x_s, t_s).unwrap();
+            assert_eq!(ha.accept(&pb), Ok(None)); assert_eq!(hb.accept(&pa), Ok(None));
+            (ha.finish().unwrap(), hb.finish().unwrap()) };
+        assert!(ka.is_some() && ka == kb); store(&a); store(&b);
+        let (x_static, t_2): (&[u8], &[u8]) = (&[0x52; 32], b"S2: names A,B; offer 0002; reply ct");
+        let p_old = { let (_h, p) = b.answer(b"A counter 0000002", b"B random fresh 2", x_static, t_2).unwrap(); p };
+        let (mut hb, _pb) = b.answer_round(b"A round fresh 01", b"B round fresh 01", t_s).unwrap();
+        let pa = { let (_ha, pa) = a.offer_round(b"A round fresh 01").unwrap().open_round(b"B round fresh 01", t_s).unwrap(); pa };
+        assert_eq!(hb.accept(&pa), Ok(None)); assert_eq!(hb.finish(), Ok(None)); store(&b);
+        assert_eq!(a.void_round(), Err(Refusal::Pending));
+        { let (mut ha, _) = a.offer(b"A counter 0000002").unwrap().open(b"B random fresh 2", x_static, t_2).unwrap();
+          assert_eq!(ha.accept(&p_old), Ok(None)); assert!(ha.finish().unwrap().is_some()); }
+        store(&a);
+        assert_eq!(a.void_round(), Ok(())); store(&a);
+        for i in 0..6u8 {
+            assert_eq!(run(&mut a, &mut b, false, X, &[b's', i], NONE), (None, None));
+            assert_eq!(run(&mut b, &mut a, false, X, &[b'u', i], NONE), (None, None));
+        }
     }
 }

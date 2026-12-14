@@ -1,4 +1,4 @@
-//! CIRISLink, reference, version 10. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 11. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
@@ -42,7 +42,11 @@
 //! fault. It found that the page did not say that an end which opens a round's confirmation
 //! may not drop the round (the code refused it; `open_round` clears the mark), nor when a
 //! round's name is stored beside its state. Version 10 states both, and that a secret traded
-//! at contact allows no session without it from the trade on. Every read so far was blind and
+//! at contact allows no session without it from the trade on. A ninth blind read found one break: a
+//! round's confirmation ran no exchange, so a copier of one device's secret on every road of a
+//! later round could confirm it at one end in that device's name and part the two. Version 11
+//! runs a round's confirmation inside a session, with that session's exchange transcript in its
+//! own; no derivation and no code changed. Every read so far was blind and
 //! made for this page; none has come from outside. Every attack the reference CAN refuse is a
 //! test below.
 //!
@@ -121,9 +125,14 @@
 //!     frame). Otherwise a network that repeats an
 //!     offer can close the attempt. An end remembers the fresh bytes it has answered for as
 //!     long as an attempt may last, and need not store them: after that, or after a stop, a
-//!     repeated offer is answered again, at that cost and no other;
+//!     repeated offer is answered again, at that cost and no other. A frame that carries a
+//!     proof carries the two fresh strings of its attempt, or travels in the one handshake
+//!     that carried them;
 //!   - the rest of the transcript names both devices; the caller picks the secret by the peer
-//!     it names;
+//!     it names. A round's confirmation runs inside a session the two devices hold, and the
+//!     rest of its transcript is that session's exchange transcript: run outside one, a copier
+//!     of one device's secret on every road of the round can confirm it at the other end in
+//!     that device's name, and part the two;
 //!   - the two ends of an attempt agree what kind it is (a session, or the confirmation of a
 //!     round); an end that is offered a session answers a session, whether or not it holds a
 //!     round. The roles are fixed by the calls: the end that offers, the end that answers;
@@ -149,7 +158,9 @@
 //!     byte by byte, split it, and 1 otherwise (`RoundJoin` refuses any other). One name sorts
 //!     before another by its bytes, compared from the first, and a name that is the start of
 //!     a longer one sorts first; a device never
-//!     gives two of its own rounds one name with a peer, so no two rounds of a pair share one;
+//!     gives two of its own rounds one name with a peer, so no two rounds of a pair share one:
+//!     it names them from one count for the peer that only grows, stored before any share of a
+//!     round leaves;
 //!   - the three messages of a clear ("frozen", "kept", "dropped") are signed by the device that
 //!     sends them and name the round. Beside every secret a first round made, for as long as it
 //!     holds it, proven or not, the caller keeps that round's name, and believes a message only
@@ -157,11 +168,13 @@
 //!     made, whatever its state; an end that holds no secret of the round gives its joiner
 //!     up, if it has one, and then answers "dropped". The caller stores a round's name in one
 //!     write with the state `from_round` made, before anything made under it is sent, and a
-//!     dropped round's name in the write that deletes the state, before "dropped" leaves. A
-//!     device takes no first round from a peer while it holds a secret for it. Every end that drops a round's value or
-//!     answers "dropped" records the round's name and never joins that round afterward. An end
-//!     freezes when the caller's time has passed with nothing confirmed under the value,
-//!     measured from the later of its making and the last thaw. An end
+//!     dropped round's name in the write that deletes the state, before "dropped" leaves (and
+//!     before "dropped" leaves where it held no state of the round). A device takes no first
+//!     round from a peer while it holds a secret for it. Every end that drops a round's value or
+//!     answers "dropped" records, for that peer and splitter, the highest such name, and joins
+//!     no first round under it or a lower one. An end freezes when the caller's time has passed
+//!     with nothing confirmed and finished under the value, measured from the later of its
+//!     making and the last thaw; that time is longer than an attempt may last. An end
 //!     whose stored state is proven or strong may say "kept" at once, keeping its half;
 //!   - two devices that split first rounds for each other at once go on with the round split by
 //!     the device whose name sorts first: the other ends its own by the clear, then joins that
@@ -392,7 +405,9 @@ pub struct Secret {
     round_clear: bool,
     /// an attempt has confirmed and finished under this secret: some device holds the same value
     proven: bool,
-    /// no round was mixed in since the last session that confirmed: both ends are on one chain
+    /// no round was mixed in at this end since the last session that confirmed. The far end is
+    /// on this end's chain, or has mixed in, at this end's value, the round this end holds
+    /// (`settled_means_followed`)
     settled: bool,
     /// the secret was traded at contact (`trade`), not made by a first round (`from_round`).
     /// Nothing changes it: not a step, not a round mixed in, not holding or dropping one
@@ -2407,5 +2422,127 @@ mod tests {
             assert_eq!(run(&mut a, &mut b, false, X, &t, NONE), (None, None));
             assert_eq!(run(&mut b, &mut a, false, X, &t, NONE), (None, None));
         }
+    }
+
+    /// The ninth read (reports/LINK_REPORT_9.md), its break: a round's confirmation run outside a
+    /// session has nothing but the secret to say who is at the far end. A copier of B's secret
+    /// on every road of a later round gives A a round "split by B" whose value it knows, and
+    /// confirms it with A in B's name; A mixes, B never can, and the two never confirm again.
+    #[test]
+    fn review9_a_round_confirmed_outside_a_session_lets_a_copier_part_the_pair() {
+        let (mut a, mut b) = proven_pair();
+        let b_copy = b.save();                                     // the copier's copy of B's secret
+        let roads = three_roads();
+        let joined = [0x77u8; 32];
+        let shares = round_split(9, &joined, &[[0x11u8; 32].to_vec(), [0x22u8; 32].to_vec()]).unwrap();
+        let mut j = RoundJoin::new(9, 3).unwrap();
+        for (i, sh) in shares.iter().enumerate() { j.add(i as u16, sh).unwrap(); }
+        j.take_later(&mut a, b"B", b"A", &roads).unwrap(); store(&a);   // A takes a round "split by B"
+        let r = round_value(&joined, &round_context(9, true, b"B", b"A", &roads));
+        let mut c = Secret::load(&b_copy).unwrap();
+        c.hold_round(r).unwrap(); store(&c);
+        // outside a session the transcript names the two devices and nothing else, and the
+        // copier gives the same names
+        let (ka, kc) = run(&mut a, &mut c, true, b"", b"A,B", NONE);
+        assert_eq!((ka, kc), (Some(None), Some(None)));
+        assert!(!a.holds_round() && !b.holds_round());
+        for i in 0..6u8 {                                           // A and B never confirm again
+            assert_eq!(run(&mut a, &mut b, false, X, &[b's', i], NONE), (None, None));
+            assert_eq!(run(&mut b, &mut a, false, X, &[b'u', i], NONE), (None, None));
+        }
+    }
+
+    /// The same history with the round's confirmation run inside a session, its transcript
+    /// holding that session's exchange transcript. A runs it only in a session with the device
+    /// the exchange says is B; a copier that cannot stand in that exchange gives another
+    /// transcript, its proof matches nothing, and A mixes nothing. The round is void, and the
+    /// next session between A and B confirms.
+    #[test]
+    fn review9_a_round_confirmed_inside_a_session_parts_nothing() {
+        let (mut a, mut b) = proven_pair();
+        let b_copy = b.save();
+        let roads = three_roads();
+        let joined = [0x77u8; 32];
+        let shares = round_split(9, &joined, &[[0x11u8; 32].to_vec(), [0x22u8; 32].to_vec()]).unwrap();
+        let mut j = RoundJoin::new(9, 3).unwrap();
+        for (i, sh) in shares.iter().enumerate() { j.add(i as u16, sh).unwrap(); }
+        j.take_later(&mut a, b"B", b"A", &roads).unwrap(); store(&a);
+        let r = round_value(&joined, &round_context(9, true, b"B", b"A", &roads));
+        let mut c = Secret::load(&b_copy).unwrap();
+        c.hold_round(r).unwrap(); store(&c);
+        // A's round transcript is the exchange transcript of its session with B; the copier's is
+        // the transcript of whatever exchange it could run, which is not that one
+        let t_a = b"exchange transcript of A's session with the device that is B";
+        let t_c = b"exchange transcript of a session the copier ran itself......";
+        store(&a); store(&c);
+        let (mut hc, pc) = c.answer_round(FI, FR, t_c).unwrap();
+        let (mut ha, pa) = a.offer_round(FI).unwrap().open_round(FR, t_a).unwrap();
+        assert_eq!(ha.accept(&pc), Err(Refusal::Unconfirmed));     // the copier's proof matches nothing
+        assert_eq!(hc.accept(&pa), Err(Refusal::Unconfirmed));
+        drop(ha); drop(hc);
+        assert!(a.holds_round());                                    // A mixed nothing
+        // A and B confirm a session on the unmixed value; A may then drop the round
+        let (ka, kb) = run(&mut a, &mut b, false, X, b"s1", NONE);
+        assert!(matches!(ka, Some(Some(_))) && ka == kb);
+        assert_eq!(a.void_round(), Ok(()));
+        let (ka, kb) = run(&mut b, &mut a, false, X, b"s2", NONE);
+        assert!(matches!(ka, Some(Some(_))) && ka == kb);
+    }
+
+    /// The same read, the machine's O1: an end may hold two rounds at one value, one dropped and
+    /// the next taken, but makes proofs for one. Once it has made a proof for a round, it holds
+    /// that round until it leaves the value.
+    #[test]
+    fn review9_at_one_value_an_end_makes_proofs_for_one_round() {
+        let (mut a, mut b) = pair();
+        let (r1, r2) = (bytes(51), bytes(52));
+        a.hold_round(r1).unwrap(); b.hold_round(r1).unwrap();
+        let (ka, kb) = run(&mut a, &mut b, false, X, b"t", NONE);
+        assert!(ka.is_some() && ka == kb);
+        let v = a.value;
+        assert_eq!(a.round, Some(r1));
+        a.void_round().unwrap(); store(&a);                          // the mark the finish set lets it go, at v
+        a.hold_round(r2).unwrap(); store(&a);                        // and a takes r2, still at v
+        assert_eq!((a.value, a.round), (v, Some(r2)));
+        { let _ = a.answer_round(b"some offer bytes", b"a's fresh bytes!", b"t").unwrap(); }
+        assert_eq!(a.void_round(), Err(Refusal::Pending));          // a proof for r2 is out: r2 stays
+        assert_eq!(a.round, Some(r2));
+    }
+
+    /// The same read, the machine's D1: `settled` does not mean one chain. A settled end's far
+    /// end may have mixed, at this end's value, the round this end holds.
+    #[test]
+    fn review9_settled_does_not_mean_one_chain() {
+        let (mut a, mut b) = proven_pair();
+        let r = bytes(53);
+        a.hold_round(r).unwrap(); b.hold_round(r).unwrap(); store(&a); store(&b);
+        let (mut hb, _pb) = b.answer_round(b"a round offer...", b"b round reply...", b"t").unwrap();
+        let pa = { let (_ha, pa) = a.offer_round(b"a round offer...").unwrap().open_round(b"b round reply...", b"t").unwrap(); pa };
+        assert_eq!(hb.accept(&pa), Ok(None)); assert_eq!(hb.finish(), Ok(None));   // b mixes; b's proof is lost
+        assert!(a.settled && !b.settled);
+        assert_eq!(b.value, mixed(&a.value, &r));
+        // and the next session repairs it
+        let (ka, kb) = run(&mut a, &mut b, false, X, b"s", NONE);
+        assert!(matches!(ka, Some(Some(_))) && ka == kb);
+    }
+
+    /// The same read, the machine's O2: a lost "kept" blocks every attempt at the frozen end
+    /// until it has said "frozen" again and heard the answer.
+    #[test]
+    fn review9_a_lost_kept_blocks_every_attempt_until_the_clear_is_heard_again() {
+        let v = round_value(&bytes(60), b"ctx");
+        let (mut x, mut y) = (Secret::from_round(v).unwrap(), Secret::from_round(v).unwrap());
+        store(&x); store(&y);
+        let (ky, kx) = run(&mut y, &mut x, false, X, b"s1", [false, true, true]);
+        assert!(ky.is_some() && kx.is_none() && y.proven() && !x.proven());
+        x.freeze().unwrap(); store(&x);                              // x says "frozen"
+        let y = match y.answer_clear() { Clear::Kept(y) => y, _ => panic!("y keeps") };   // "kept" is lost
+        assert_eq!(x.offer(b"x offers again...").err(), Some(Refusal::Frozen));
+        assert_eq!(x.answer(b"y offers.........", b"x answers.......", X, b"t").err(), Some(Refusal::Frozen));
+        // "frozen" again, and the answer heard: x thaws and the next session repairs the pair
+        let mut y = match y.answer_clear() { Clear::Kept(y) => y, _ => panic!("y keeps") };
+        x.heard_kept(); store(&x);
+        let (kx, ky) = run(&mut x, &mut y, false, X, b"s2", NONE);
+        assert!(matches!(kx, Some(Some(_))) && kx == ky && x.proven());
     }
 }

@@ -58,10 +58,11 @@ WHAT IS NOT MODELLED.
     round, its confirmation may confirm. In the reference two ends that hold different values
     never confirm one, which is the hash's work. So the model has every history the reference
     has, and more. What the proofs say of the reference also rests on one fact this file does
-    not state: at one value an end holds at most one round. `void_round` needs the mark that
-    only a finished session sets, a finished session steps the value, and no older state is
-    loaded. So two ends at one position here hold one value there, and where one end is behind
-    by a round, the round it holds is the one the other mixed.
+    not state: at one value an end makes proofs for at most one round, and once it has made one
+    it holds that round until it leaves that value. A proof for a round clears the mark that
+    lets it be dropped; only a finished session sets the mark, that finish steps the value, and
+    a load clears it. So where one end is behind by a round, the round it holds is the one the
+    other mixed.
   - A first round as such: its value is a chain's start like any other.
   - The limit on bad proofs in one attempt, which acts as a loss.
   - The reference never saves the flag that lets a round be dropped; here it is kept.
@@ -2111,8 +2112,7 @@ theorem dropped_stays {s t : S} (st : Step s t) (x : Bool) (hd : s.dropped x = t
   cases st <;> simp_all [upd] <;> split <;> simp_all
 
 /-- **Nor one the far end could still prove**: once an end has dropped, the far end is not
-proven after the next step. With `dropped_stays` and `never_drops_a_proven_value` the same
-holds in every state reachable from there; that is not stated here as a theorem. -/
+proven after the next step. `never_proven_later` states it for any number of steps. -/
 theorem never_proven_after {s t : S} (r : Reach s) (st : Step s t) (x : Bool)
     (hd : s.dropped x = true) : t.proven (!x) = false :=
   never_drops_a_proven_value (Reach.step r st) x (dropped_stays st x hd)
@@ -2121,6 +2121,19 @@ theorem never_proven_after {s t : S} (r : Reach s) (st : Step s t) (x : Bool)
 inductive Within : Nat → S → S → Prop
   | refl (n : Nat) (s : S) : Within n s s
   | tail {n : Nat} {s t u : S} : Within n s t → Step t u → Within (n + 1) s u
+
+/-- **Never after**: once an end has dropped, the far end is not proven at any step later, and
+the end stays dropped. Written by the ninth blind read of the link (`reports/LINK_REPORT_9.md`).
+-/
+theorem never_proven_later {s t : S} {n : Nat} (r : Reach s) (w : Within n s t) (x : Bool)
+    (hd : s.dropped x = true) : Reach t ∧ t.dropped x = true ∧ t.proven (!x) = false := by
+  induction w with
+  | refl _ _ => exact ⟨r, hd, never_drops_a_proven_value r x hd⟩
+  | tail _ st ih =>
+    obtain ⟨r', d', _⟩ := ih r hd
+    have r'' := Reach.step r' st
+    have d'' := dropped_stays st x d'
+    exact ⟨r'', d'', never_drops_a_proven_value r'' x d''⟩
 
 /-- **The clear can always end.** From any reachable state, a frozen end that has not dropped
 can be thawed or dropped within two steps: the far end's answer, and its hearing of it. Such

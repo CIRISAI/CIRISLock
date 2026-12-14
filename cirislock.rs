@@ -1,4 +1,4 @@
-//! CIRISLock, reference, version 12. Standard library only. No hash, no key exchange, no signature.
+//! CIRISLock, reference, version 13. Standard library only. No hash, no key exchange, no signature.
 //!
 //! Version 1 let a message choose where its authenticator key was read from (reports/ATTACK_REPORT_1.md).
 //! Version 2 fixed that and was broken again (reports/ATTACK_REPORT_2.md): its tag covered the ciphertext,
@@ -73,6 +73,11 @@
 //! and when as a growth round, in what order a round's pad and the states are stored, or who
 //! names a pad both ends' bytes went into. Version 12 answers them: the count takes a close at
 //! any try, and the bound is the larger for it; and the page says the rest.
+//! A twelfth review (reports/ATTACK_REPORT_12.md) found no break and one fault: a receiver that
+//! met another print answered some later calls with another refusal than `Conflict`. It found
+//! that nothing said a stored pad is cut once, who holds messages back during a round, or that
+//! the node keeps a round's stamp. Version 13 answers them: `open`, `check` and `take_stamped`
+//! read the receiver's `Conflict` first, and the page says the rest.
 //! Every attack the reference CAN refuse is a test below. Five cannot be refused by any code
 //! here and are conditions instead: random strings that are not random; a state loaded from an
 //! older save; a stored state that someone else can read or write; storage that keeps what was
@@ -281,7 +286,8 @@ pub enum Refusal {
     Closed,
     /// two different shares for one place; a joiner whose pad was already taken; a print that
     /// opened and is not this end's own, and every later `open`, `check` and `take_stamped`
-    /// on that receiver; or the first `seal`, `stamp` or `split_round` after
+    /// on that receiver, before any other check of the call; or the first `seal`, `stamp` or
+    /// `split_round` after
     /// this end's own receiver met such a print, which closes the sending half as well
     Conflict,
     /// the pad has not been confirmed yet
@@ -421,6 +427,7 @@ impl Joiner {
     /// for another pad, of another kind or over another length costs this end no work that
     /// grows with the round, and is refused the same whether or not every share has arrived.
     pub fn take_stamped(&mut self, recv: &mut RecvPad, stamp: &[u8]) -> Result<Vec<u8>, Refusal> {
+        if recv.poisoned { return Err(Refusal::Conflict); } // a receiver that met another print, before anything else
         if !self.growth { return Err(Refusal::WrongTake); }
         if self.poisoned { return Err(Refusal::Conflict); }
         if self.pad_id == recv.pad_id || (self.pad_id & 1) as u8 != recv.dir { return Err(Refusal::Malformed); }
@@ -658,7 +665,9 @@ impl SendPad {
 
     /// The pad's print, sealed. Send it before anything else. It may be sent again at any time,
     /// at the cost of a key slot and 16 mask bytes each time; the far end takes the first that
-    /// opens and a later one changes nothing.
+    /// opens. A later one is a message in this end's order: opened at the far end it confirms
+    /// nothing new, and passes over anything sealed before it that had not yet arrived, which
+    /// is then lost (`review12_a_print_sent_again_passes_over_what_was_sealed_before_it`).
     pub fn confirm(&mut self) -> Result<Vec<u8>, Refusal> {
         let p = self.print; let out = self.emit(CONFIRM, &p, true)?; self.confirm_sent = true; Ok(out)
     }
@@ -707,8 +716,12 @@ impl SendPad {
     /// The far end checks the stamp against the shares it holds before it takes the pad
     /// (`Joiner::take_stamped`), so the shares may arrive in any order. The stamp is a message
     /// in this end's order: send nothing after it that the far end might open before every
-    /// share has arrived, or the stamp arrives late and the round is lost. Costs one key slot
-    /// and no mask. On a refusal nothing is spent and no share is made. The shares together are
+    /// share has arrived, or the stamp arrives late and the round is lost: seal nothing more
+    /// under the old pad until the far end's print of the new pad opens, or the round is given
+    /// up after a time the caller sets. Costs one key slot
+    /// and no mask. On a refusal nothing is spent and no share is made, except where this end's
+    /// own receiver has closed or met another print: then the whole sending half is closed and
+    /// wiped (`Conflict`, then `Closed`), as at `seal`. The shares together are
     /// the new pad: they are the caller's to wipe once sent, as `secret` is once `pads` has it.
     /// This end keeps the role it has under the old pad when it cuts the new one.
     pub fn split_round(&mut self, far: &RecvPad, pad_id: u64, secret: &[u8], random: &[Vec<u8>]) -> Result<(Vec<Share>, Vec<u8>), Refusal> {
@@ -807,6 +820,7 @@ impl RecvPad {
     /// cannot use; the one that reaches the limit wipes the pad. The plaintext
     /// returned is the caller's to wipe.
     pub fn open(&mut self, sealed: &[u8]) -> Result<Vec<u8>, Refusal> {
+        if self.poisoned { return Err(Refusal::Conflict); }
         if sealed.len() < HEAD + TAG { return Err(Refusal::Malformed); }
         let body_len = sealed.len() - HEAD - TAG;
         let (kind, i, ko, mo, used) = self.admit(&sealed[..HEAD], body_len)?;
@@ -841,6 +855,7 @@ impl RecvPad {
     /// Returns the counter, the key offset and the mask offset for `finish_stamp`, which must
     /// follow at once.
     fn admit_stamp(&mut self, want: u8, len: usize, stamp: &[u8]) -> Result<(u64, usize, usize), Refusal> {
+        if self.poisoned { return Err(Refusal::Conflict); }
         if stamp.len() != HEAD + TAG { return Err(Refusal::Malformed); }
         // its kind is its own byte, read before the counter and offset that `admit` counts
         if stamp[9] != want { return Err(Refusal::Malformed); }
@@ -2284,5 +2299,92 @@ mod review11 {
         let mut b_old = RecvPad::load(&older).unwrap();
         let mut again = Joiner::growth(2004, 2, 1056).unwrap(); for x in &sh { again.add(x.index, x).unwrap(); }
         assert_eq!(again.take_stamped(&mut b_old, &st), Ok(got));
+    }
+}
+
+#[cfg(test)]
+mod review12 {
+    //! The twelfth review's tests (reports/ATTACK_REPORT_12.md, reports/attack12_tests.rs), kept.
+    use super::*;
+    fn stream(seed: u64, n: usize) -> Vec<u8> {
+        let mut x = seed; (0..n).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) as u8 }).collect()
+    }
+    fn pair(seed: u64, bytes: usize) -> ((SendPad, RecvPad), (SendPad, RecvPad)) {
+        let (mut a, mut b) = (pads(77, Role::A, stream(seed, bytes)).unwrap(), pads(77, Role::B, stream(seed, bytes)).unwrap());
+        let (ca, cb) = (a.0.confirm().unwrap(), b.0.confirm().unwrap());
+        assert_eq!(b.1.open(&ca), Ok(vec![])); assert_eq!(a.1.open(&cb), Ok(vec![]));
+        (a, b)
+    }
+    /// A receiver that met another print answers `Conflict` to every later `open`, `check` and
+    /// `take_stamped`, before any other check: a short message, a short stamp, a stamp of
+    /// another kind, a joiner under a name of its own end's parity and a first pad's joiner.
+    #[test]
+    fn review12_a_receiver_that_met_another_print_answers_conflict_first() {
+        let good = stream(900, 4096);
+        let mut bad = good.clone(); bad[3000] ^= 1;
+        let (mut a, mut b) = (pads(78, Role::A, good).unwrap(), pads(78, Role::B, bad).unwrap());
+        let _ = a.0.confirm().unwrap();
+        assert_eq!(a.1.open(&b.0.confirm().unwrap()), Err(Refusal::Conflict));
+        let mut st = header(78, 1, STAMP, 5, 0, 3).to_vec(); st.extend_from_slice(&[0u8; TAG]);
+        assert_eq!(a.1.check(b"abc", &st), Err(Refusal::Conflict));
+        assert_eq!(a.1.open(&[0u8; 10]), Err(Refusal::Conflict));
+        assert_eq!(a.1.check(b"abc", &st[..HEAD + TAG - 1]), Err(Refusal::Conflict));
+        let mut wrong_kind = st.clone(); wrong_kind[9] = SEALED;
+        assert_eq!(a.1.check(b"abc", &wrong_kind), Err(Refusal::Conflict));
+        let mut j = Joiner::growth(1000, 2, 1056).unwrap();
+        assert_eq!(j.take_stamped(&mut a.1, &st), Err(Refusal::Conflict));
+        let mut jf = Joiner::new(1001, 2, 1056).unwrap();
+        assert_eq!(jf.take_stamped(&mut a.1, &st), Err(Refusal::Conflict));
+    }
+    /// README condition 3: a pad's name is cut once. A stored round pad cut a second time gives
+    /// fresh counters, and the two cuts seal two messages under one mask and one key slot. No
+    /// code here can refuse it: the end looks for stored states under the name before it cuts.
+    #[test]
+    fn review12_a_pad_name_cut_twice_seals_two_messages_under_one_mask() {
+        let ((mut a_s, a_r), (_b_s, mut b_r)) = pair(910, 8192);
+        let fresh = stream(911, 2048);
+        let stored_joined = fresh.clone();
+        let (sh, st) = a_s.split_round(&a_r, 1000, &fresh, &[stream(912, 2048)]).unwrap();
+        let mut jb = Joiner::growth(1000, 2, 2048).unwrap(); for x in &sh { jb.add(x.index, x).unwrap(); }
+        let got = jb.take_stamped(&mut b_r, &st).unwrap();
+        let (mut n_as, mut n_ar) = pads(1000, Role::A, fresh).unwrap();
+        let (mut n_bs, mut n_br) = pads(1000, Role::B, got).unwrap();
+        assert_eq!(n_br.open(&n_as.confirm().unwrap()), Ok(vec![]));
+        assert_eq!(n_ar.open(&n_bs.confirm().unwrap()), Ok(vec![]));
+        let m1 = b"PAY 0100 TO BOB, invoice 17".to_vec();
+        let c1 = n_as.seal(&n_ar, &m1).unwrap();
+        assert_eq!(n_br.open(&c1).unwrap(), m1);
+        // the second cut of the stored pad, as after a stop that lost nothing but the rule
+        let (mut r_as, mut r_ar) = pads(1000, Role::A, stored_joined).unwrap();
+        let _ = r_as.confirm().unwrap();
+        assert_eq!(r_ar.open(&n_bs.confirm().unwrap()), Ok(vec![]));
+        let m2 = b"meet at the north gate, 9pm".to_vec();
+        let c2 = r_as.seal(&r_ar, &m2).unwrap();
+        assert_eq!(&c1[..HEAD], &c2[..HEAD]);                          // one counter, one mask offset
+        let x: Vec<u8> = c1[HEAD..HEAD + m1.len()].iter().zip(&c2[HEAD..]).map(|(p, q)| p ^ q).collect();
+        let y: Vec<u8> = m1.iter().zip(&m2).map(|(p, q)| p ^ q).collect();
+        assert_eq!(x, y);                                              // the mask cancels
+    }
+    /// README condition 1: ends that number the roads differently refuse the share of every
+    /// road they number differently, and make no pad; a road both number alike still gives its.
+    #[test]
+    fn review12_ends_that_number_roads_differently_make_no_pad() {
+        let sh = split(9, &stream(920, 64), &[stream(921, 64), stream(922, 64)]).unwrap();
+        let b_road_of = |a_road: u16| match a_road { 0 => 1, 1 => 0, r => r };
+        let mut j = Joiner::new(9, 3, 64).unwrap();
+        let answers: Vec<_> = sh.iter().map(|s| j.add(b_road_of(s.index), s)).collect();
+        assert_eq!(answers, vec![Err(Refusal::WrongRoad), Err(Refusal::WrongRoad), Ok(())]);
+        assert!(!j.ready());
+        assert_eq!(j.take(), Err(Refusal::NotReady));
+    }
+    /// `SendPad::confirm`: a print sent again is a message in the sender's order, and opened at
+    /// the far end it passes over what was sealed before it and had not yet arrived.
+    #[test]
+    fn review12_a_print_sent_again_passes_over_what_was_sealed_before_it() {
+        let ((mut a_s, a_r), (_, mut b_r)) = pair(930, 8192);
+        let m1 = a_s.seal(&a_r, b"sealed before the print was sent again").unwrap();
+        let again = a_s.confirm().unwrap();
+        assert_eq!(b_r.open(&again), Ok(vec![]));
+        assert_eq!(b_r.open(&m1), Err(Refusal::Replayed));
     }
 }

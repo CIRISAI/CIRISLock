@@ -8,7 +8,7 @@ bytes were truly random; that each device's stored state stays its own to read a
 never goes back, so that no byte of pad is used twice; that spent pad is gone; and
 that the shares of a first pad came from the far end.**
 
-*Version 12, 14 December 2026. This design was broken twice by hostile reviews on the day it was
+*Version 13, 14 December 2026. This design was broken twice by hostile reviews on the day it was
 written. A third review found no break of the core and four faults, a fourth three, a fifth
 four. A sixth broke two things the fifth's answers had added. A seventh found no break and no
 fault, and two places where this page said more than was so. An eighth found no break and no
@@ -16,7 +16,8 @@ fault, and two more such places. A ninth broke one property this page stated, th
 rounds share a name, at no cost to secrecy or origin; it found no fault. A tenth broke what this
 page said of a first pad: one party that read every road but one and put its own share first on
 that one holds the pad the joining end takes. An eleventh found no break and no fault, and two
-places where this page said more than was so. All eleven reports are kept beside it.*
+places where this page said more than was so. A twelfth found no break, one fault and one
+place where this page said more than was so. All twelve reports are kept beside it.*
 
 - *Version 1 let a message choose where its own authenticator key was read from. An attacker who
   knew one plaintext could forge (`reports/ATTACK_REPORT_1.md`, `history/cirislock_v1_broken.rs`).*
@@ -99,8 +100,19 @@ places where this page said more than was so. All eleven reports are kept beside
   larger for it: below `2^-76` at 1 MiB and `2^-66` at the cap. An end that holds a confirmed
   pad with a peer takes that peer's shares only as a growth round. A round's pad is stored
   before the reader's state, and a maker stores its new pad and its count of names before
-  anything leaves. A pad both ends' bytes went into is named by the end that proposes it. It
-  has not yet been attacked.*
+  anything leaves. A pad both ends' bytes went into is named by the end that proposes it. The
+  twelfth review found no break. It found one fault: a receiver that met another print answered
+  some later calls with another refusal than `Conflict`, where this page said every one. It found
+  that nothing said a stored pad is cut once, and that a pad cut twice seals two messages under
+  one mask. It also found that nothing named who holds messages back during a round, and that the
+  node did not keep the round's stamp that a stop needs. Smaller findings concerned the joiners'
+  limit, the shares on the roads, a print sent again and the wording of `split_round`'s refusals
+  (`reports/ATTACK_REPORT_12.md`, `history/cirislock_v12.rs`).*
+- *Version 13 answers them. A receiver that met another print answers `Conflict` before any
+  other check. A pad's name is cut once: an end looks for stored states under that name before
+  it cuts. The sender of a round holds what follows until the far end's print of the new pad
+  opens. The node keeps a round's stamp and shares until the round's pad is stored. It has not
+  yet been attacked.*
 
 *Every attack the reference can refuse is a test in it. Five cannot be refused by any code here,
 and are conditions instead: random strings that are not random; a state loaded from an older
@@ -110,7 +122,7 @@ a pad made over roads every one of which one party saw or, for a first pad, fill
 *A lock is only as good as the recorded attempts to break it. This is published so that the next
 break can be found.*
 
-*The reference is `cirislock.rs`: one file, the standard library only, 55 tests. It is a statement
+*The reference is `cirislock.rs`: one file, the standard library only, 59 tests. It is a statement
 of the design that can be run. It is not hardened software and guards nothing yet.*
 
 ## What it is for
@@ -249,9 +261,10 @@ the far end with two pads under one name; no pad byte would be used twice by it,
 handed to the wrong pad is a counted forgery.
 
 The layer above keeps one joiner for each set of terms it is offered (a name, a count and a
-length), up to a number it sets, because a share proves nothing before its stamp. A share that
-carries a true name with another count or length then fills a joiner of its own and spoils no
-other. A round's stamp travels with the round's terms beside it, unchecked. The end tries the
+length), up to a number it sets, because a share proves nothing before its stamp. Below that
+number, a share that carries a true name with another count or length fills a joiner of its own
+and spoils no other. Past it, the round's own terms may find no joiner: whoever is on one road
+can fill the joiners that way, as it can void the round by a share of its own. A round's stamp travels with the round's terms beside it, unchecked. The end tries the
 stamp on the joiner of those terms once every share of it has arrived, and on the other joiners
 of that name only if it fails. A stamp tried on a full joiner of its own count times length
 that it was not made for is one of the old pad's counted failures. On a joiner of another count
@@ -289,15 +302,18 @@ place to whoever filled every road.
 **The stamp is a message in its sender's order.** A receiver that opens a later message from
 that sender before every share has arrived finds the stamp late, and the round is lost and run
 again (`review6_a_message_opened_before_a_round_is_complete_loses_the_round`). The sender sends
-the stamp after the shares, and the layer above holds what follows until the round is taken or
-given up.
+the stamp after the shares, and the sender holds what follows. It seals nothing more under the
+old pad until the far end's print of the new pad opens, which shows that every share arrived and
+the round was taken, or until it gives the round up after a time it sets. The receiver cannot
+hold back: a share proves nothing before the stamp.
 
 ## What must be true, and what the lock cannot check
 
 1. **The roads really are different.** The lock is told which road a share came by, and takes
    a share only from the road of its place (`WrongRoad` otherwise); it cannot see the road.
    Both ends number the roads in one order, the road report's: ends that number them
-   differently refuse every share as `WrongRoad`, and no pad is made. A "direct" link that is quietly relayed by the canonical server, two roads that leave
+   differently refuse the share of every road they number differently, as `WrongRoad`, and no
+   pad is made (`review12_ends_that_number_roads_differently_make_no_pad`). A "direct" link that is quietly relayed by the canonical server, two roads that leave
    a device by the same connection, two thirds run by one operator: the lock cannot detect any of
    these. The road report is trusted input. Refusing to make a pad over roads that are reported
    as shared is OWED in the networking stack; it is not in the reference.
@@ -315,7 +331,12 @@ given up.
    loads a state older than the newest it stored. A round's pad is stored with the states that
    made it, in this order. The maker stores the new pad and its count of names before any share
    or the stamp leaves. The reader stores the pad `take_stamped` gave it before its own state,
-   or in one write with it. The reference cannot detect a stale load. Two
+   or in one write with it. **A pad's name is cut once.** An end cuts a pad with `pads` once
+   for its name. Before it cuts one it looks for stored states under that name, and where they
+   exist it keeps them and wipes the bytes it was given. It deletes a stored pad once the two
+   states cut from it are stored. A pad cut twice gives two sets of counters, which seal two
+   messages under one mask and one key slot
+   (`review12_a_pad_name_cut_twice_seals_two_messages_under_one_mask`). The reference cannot detect a stale load. Two
    devices must never share a pad.
    - **A reader that stops between opening and saving opens that message again.** A reader that
      stops between a refusal and its save gets that failure back. Whoever can make a device
@@ -324,7 +345,9 @@ given up.
      between the two, the stamp is `Replayed` and the kept shares give no pad: the maker holds a
      pad this end never will. Stored the other way, a stop loses nothing: the older state takes
      the same stamp again and gives the same pad, and a pad stored twice under one name is one
-     pad (`review11_a_rounds_pad_is_stored_before_the_readers_state`). A maker that stops
+     pad (`review11_a_rounds_pad_is_stored_before_the_readers_state`). That needs the round's
+     stamp and shares, so the node keeps both until the round's pad is stored. Where states cut
+     from that pad are already stored, the pad taken again is wiped, not cut. A maker that stops
      before its count of names is stored would give a later pad the same name. A round that is
      run again is a new round: a fresh secret, fresh random strings and a new name.
    - **A state must be stored in one piece.** A stored state ends with a check keyed by the
@@ -358,11 +381,12 @@ given up.
    or met a different print, is closed and wiped at its next `seal`, `stamp` or `split_round`,
    or at once by `close`; that call returns `Conflict` where a different print was met, and
    later calls return `Closed`. The receiver that met the different print is wiped at once, and
-   answers `Conflict` to every later `open`, `check` and `take_stamped`. The reference does not overwrite copies on the stack. Five things are the
+   answers `Conflict` to every later `open`, `check` and `take_stamped`, before any other check (`review12_a_receiver_that_met_another_print_answers_conflict_first`). The reference does not overwrite copies on the stack. Five things are the
    caller's to wipe: what `save` returns, which is the pad; the plaintext `open` returns; the
    pad `take` and `take_stamped` return, until `pads` has consumed it; the shares `split` and
    `split_round` return, which together are the pad, once they are sent; and the shares a
-   receiving end got off its roads, once it has handed them to `add`, which keeps its own copy.
+   receiving end got off its roads, once the round's pad is stored or the round is void. Until
+   then the node keeps them, and the round's stamp, to add again after a stop.
    The new pad and the random strings a caller gives to `split` or `split_round` are its own
    to wipe as well. That is not erasure on flash storage or in a swap
    file, and a compiler may remove such writes. Real erasure is OWED.
@@ -398,7 +422,9 @@ HMAC-SHA256 (`LINK.md`).
 - **What an outsider on a road still sees:** that a message was sent, its kind (a message, a
   stamp, a round's stamp or a confirmation, so growth rounds are visible), its length, the running count of
   messages and of bytes in each direction, and the pad's name. Ordinary stamped data travels in
-  the clear by design; a growth round's stamped bytes are the new pad and do not travel. The lock hides the content of sealed messages and nothing else. A tag is
+  the clear by design. A growth round's shares travel in the clear, each on its own road, and
+  whoever is on a road sees that road's share; the new pad is all of them together and never
+  travels whole. The lock hides the content of sealed messages and nothing else. A tag is
   masked by a value that is uniform but for one value in `2^61` having double weight, so what a
   tag reveals is not exactly nothing: it is bounded by about `2^-60`.
 - **A late message is a lost message.** If B arrives before A, A is refused. The layer above must
@@ -442,19 +468,21 @@ HMAC-SHA256 (`LINK.md`).
   the road would tell an attacker the receiver's counters.
 - **Kept by the node:** its pads and counters; for each pair, the count that names its pads,
   stored before a pad it names leaves;
-  the shares of rounds in flight, as they arrived with their roads, which it adds again to new
-  joiners after a stop (a `Joiner` is not stored), and wipes once the round's pad is taken or
-  the round is void; and the messages it holds back
-  while a round is in flight. Nothing else.
+  the shares of rounds in flight, as they arrived with their roads, and each round's stamp,
+  which it adds again to new joiners after a stop (a `Joiner` is not stored), and wipes once
+  the round's pad is stored or the round is void; a round's pad until the two states cut from
+  it are stored; and the messages it holds back as the sender of a round in flight. Nothing
+  else.
 
 ## What it is not yet
 
-- Sound by any record. Eleven hostile reviews: two breaks, then four faults, three, four, two
+- Sound by any record. Twelve hostile reviews: two breaks, then four faults, three, four, two
   breaks again, in what the answers to the fifth had added, then two overstated claims, then
   two more, then one broken property (`reports/ATTACK_REPORT_9.md`), then one broken statement
   of what a first pad rests on (`reports/ATTACK_REPORT_10.md`), then two overstated claims and
-  no break (`reports/ATTACK_REPORT_11.md`). Version 12 has had a twelfth review only if
-  `reports/ATTACK_REPORT_12.md` is present.
+  no break (`reports/ATTACK_REPORT_11.md`), then one fault and no break
+  (`reports/ATTACK_REPORT_12.md`). Version 13 has had a thirteenth review only if
+  `reports/ATTACK_REPORT_13.md` is present.
 - Stated in Lean beyond constraint 1. OWED: the forgery bound of constraint 4, the print bound of constraint 5, and a link between
   the Lean group and the reference's bytes.
 - Sized: pad per pair per year.

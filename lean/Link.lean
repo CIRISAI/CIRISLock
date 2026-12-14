@@ -2017,8 +2017,9 @@ this model has every history the reference has, and more. That a
 message comes from the far end is the layer above's: the messages are signed by the far
 device's key, and a bounded attacker forges none.
 
-Left out: messages of another round (the round's name keeps them apart); storage (the frozen
-state is stored before "frozen" leaves, the stored state deleted before "dropped" leaves); a
+Left out: messages of another round (the round's name and splitter keep them apart); storage
+(the frozen state is stored before "frozen" leaves, the proven state before "kept" leaves, the
+stored state deleted before "dropped" leaves); a
 secret traded at contact, which is never frozen and always kept; and a joiner that has not
 finished, which is an end that holds the value and has made no proof. -/
 
@@ -2110,16 +2111,16 @@ theorem never_proven_after {s t : S} (r : Reach s) (st : Step s t) (x : Bool)
     (hd : s.dropped x = true) : t.proven (!x) = false :=
   never_drops_a_proven_value (Reach.step r st) x (dropped_stays st x hd)
 
-/-- Any number of steps. -/
-inductive Steps : S → S → Prop
-  | refl (s : S) : Steps s s
-  | tail {s t u : S} : Steps s t → Step t u → Steps s u
+/-- At most `n` steps. -/
+inductive Within : Nat → S → S → Prop
+  | refl (n : Nat) (s : S) : Within n s s
+  | tail {n : Nat} {s t u : S} : Within n s t → Step t u → Within (n + 1) s u
 
 /-- **The clear can always end.** From any reachable state, a frozen end that has not dropped
 is thawed or dropped after at most two steps: the far end's answer, and its hearing of it. -/
 theorem clear_ends {s : S} (r : Reach s) (x : Bool) (hf : s.frozen x = true)
     (hd : s.dropped x = false) :
-    ∃ t, Steps s t ∧ (t.frozen x = false ∨ t.dropped x = true) := by
+    ∃ t, Within 2 s t ∧ (t.frozen x = false ∨ t.dropped x = true) := by
   have h := inv_of_reach r
   have hfrz : s.frz x = true := (h x).2.2.2.2.2.2.2 hf
   have hfrz' : s.frz (!(!x)) = true := by rw [Bool.not_not]; exact hfrz
@@ -2129,19 +2130,19 @@ theorem clear_ends {s : S} (r : Reach s) (x : Bool) (hf : s.frozen x = true)
       rcases (h (!x)).2.2.2.2.2.2.1 hdy with g | g
       · exact g
       · rw [Bool.not_not] at g; rw [g] at hd; cases hd
-    exact ⟨_, Steps.tail (Steps.refl s) (Step.follow s x hf hd hg), Or.inr (by simp [upd])⟩
+    exact ⟨_, Within.tail (Within.refl 1 s) (Step.follow s x hf hd hg), Or.inr (by simp [upd])⟩
   | false =>
     cases hpy : s.proven (!x) with
     | true =>
       have k := Step.keep s (!x) hfrz' hdy hpy
-      refine ⟨_, Steps.tail (Steps.tail (Steps.refl s) k) (Step.thaw _ x ?_ ?_ ?_), Or.inl ?_⟩
+      refine ⟨_, Within.tail (Within.tail (Within.refl 0 s) k) (Step.thaw _ x ?_ ?_ ?_), Or.inl ?_⟩
       · simpa using hf
       · simpa using hd
       · simp [upd]
       · simp [upd]
     | false =>
       have k := Step.drop s (!x) hfrz' hdy hpy
-      refine ⟨_, Steps.tail (Steps.tail (Steps.refl s) k) (Step.follow _ x ?_ ?_ ?_), Or.inr ?_⟩
+      refine ⟨_, Within.tail (Within.tail (Within.refl 0 s) k) (Step.follow _ x ?_ ?_ ?_), Or.inr ?_⟩
       · simpa using hf
       · cases x <;> simp_all [upd]
       · simp [upd]

@@ -1,4 +1,4 @@
-//! CIRISLink, reference, version 7. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 8. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
@@ -30,8 +30,13 @@
 //! that repeats an offer needs, and things an implementer needs that were not written. Version 6
 //! answers those, and its stored state says whether the secret was traded at contact.
 //! Version 7 adds the clear: two ends end a first round's value that neither proved, by three
-//! messages, and never one a far end has proven (`Secret::freeze`). Neither version has been
-//! read blind. Every attack the reference CAN refuse is a test below.
+//! messages, and never one a far end has proven (`Secret::freeze`). A sixth blind read broke
+//! version 7: a "kept" said from a proven state not yet stored, then a stop and a late
+//! "frozen", dropped a value the far end had proven; and a round's name used twice let a
+//! replayed "dropped" do the same. Version 8 says "kept" only from a stored state
+//! (`Clear::Unsaved`), and knows a round by its name and the device that split it. Every read so far
+//! was blind and made for this page; none has come from outside. Every attack the reference CAN refuse is a
+//! test below.
 //!
 //! `cirislock.rs` rests on no hard problem. THIS FILE DOES. Everything it derives rests on
 //! HMAC-SHA256 and on nothing else, under four assumptions: two about HMAC-SHA256 as a whole
@@ -127,10 +132,16 @@
 //!     it over;
 //!   - an end that is `proven()` holds no session with that device that did not confirm here;
 //!   - the three messages of a clear ("frozen", "kept", "dropped") are signed by the device that
-//!     sends them, and name the round and both devices; an end believes one only from the device
-//!     it names, and only for the secret that round made. Two devices never use one round's name
-//!     twice. An end that holds nothing of the round a "frozen" names answers "dropped", and
-//!     never joins that round afterward: it gives its joiner up;
+//!     sends them, and name the round by its name and the device that split it; a device never
+//!     gives two of its own rounds one name with a peer. Beside each secret not yet proven the
+//!     caller keeps the name and splitter of the round that made it, and believes a message only
+//!     from the device it names and only for that secret. An end that holds nothing of the round
+//!     a "frozen" names answers "dropped", and never joins that round afterward: it gives its
+//!     joiner up;
+//!   - two devices that split first rounds for each other at once go on with the round split by
+//!     the device whose name sorts first: the other ends its own by the clear, then joins that
+//!     one. The same holds for later rounds, the other dropping its own when `void_round`
+//!     allows;
 //!   - "frozen" is sent only once the frozen state is stored, and "dropped" only once the stored
 //!     state is deleted. A frozen end says "frozen" again until it hears an answer.
 //!
@@ -333,8 +344,12 @@ pub enum Refusal {
 
 /// The far end's answer to a clear (`Secret::answer_clear`).
 pub enum Clear {
-    /// this end keeps the secret, because it is proven or was traded at contact: send "kept"
+    /// this end keeps the secret, because it is proven or was traded at contact, and its state
+    /// as it stands has been handed out by `save`: send "kept"
     Kept(Secret),
+    /// this end keeps the secret, but its state has changed since `save` last handed it out:
+    /// store what `save` gives, then answer again. Nothing is said yet
+    Unsaved(Secret),
     /// this end has dropped the value: delete its stored state, then send "dropped"
     Dropped,
 }
@@ -518,11 +533,16 @@ impl Secret {
     }
     pub fn frozen(&self) -> bool { self.frozen }
     /// The far end has frozen this round's value (its "frozen", checked by the layer above).
-    /// A secret that is proven, or was traded at contact, is kept: send "kept". Otherwise this
-    /// end drops it, a frozen one included: delete the stored state, then send "dropped". The
-    /// borrow means no attempt is open when this is called.
+    /// A secret that is proven, or was traded at contact, is kept: send "kept", but only once
+    /// the state as it stands is stored (`Unsaved` until `save` has handed it out). A "kept"
+    /// said from a proven state that a stop then loses would let a late "frozen" drop a value
+    /// the far end went on to prove. Otherwise this end drops it, a frozen one included: delete
+    /// the stored state, then send "dropped". The borrow means no attempt is open when this is
+    /// called.
     pub fn answer_clear(self) -> Clear {
-        if self.proven || self.strong { Clear::Kept(self) } else { Clear::Dropped }
+        if self.proven || self.strong {
+            if self.saved.get() { Clear::Kept(self) } else { Clear::Unsaved(self) }
+        } else { Clear::Dropped }
     }
     /// The far end said "kept": a frozen end thaws, and the next session repairs the pair.
     pub fn heard_kept(&mut self) {
@@ -917,7 +937,7 @@ mod tests {
         assert_eq!(ai.accept(&proofs[0]), Ok(None));
     }
 
-    // ---- the clear of a first round that never confirmed (version 7)
+    // ---- the clear of a first round that never confirmed (versions 7 and 8)
 
     /// Two ends whose first round left them two values (a share was altered on its road). One
     /// freezes, the other answers, and both drop it.
@@ -951,11 +971,37 @@ mod tests {
         let (ka, kb) = run(&mut a, &mut b, false, X, b"t1", [false, true, true]);
         assert!(ka.is_some() && kb.is_none() && a.proven() && !b.proven());
         b.freeze().unwrap();
-        let mut a = match a.answer_clear() { Clear::Kept(a) => a, Clear::Dropped => panic!("a proven value was dropped") };
+        let mut a = match a.answer_clear() { Clear::Kept(a) => a, _ => panic!("a proven and stored value was not kept") };
         b.heard_kept();
         assert!(!b.frozen());
         let (ka, kb) = run(&mut a, &mut b, false, X, b"t2", NONE);
         assert!(matches!(ka, Some(Some(_))) && ka == kb && b.proven());
+    }
+
+    /// What the sixth read showed (reports/LINK_REPORT_6.md): with one round's name used twice
+    /// between two devices, a "dropped" said for the first round, replayed, is taken for the
+    /// second, and a frozen end drops a value the far end has proven. A round is known by its
+    /// name and the device that split it, and no device gives two of its own rounds one name
+    /// with a peer: these two rounds are A's round 7 and B's round 7, and the replay is not
+    /// believed for B's.
+    #[test]
+    fn review6_a_round_name_used_twice_lets_a_replayed_dropped_part_a_proven_end() {
+        let roads = vec![Road { relays: vec![Relay { device: 1, owner: 10 }], met: vec![true; 2], shaped: vec![true; 2] },
+                         Road { relays: vec![Relay { device: 2, owner: 20 }], met: vec![true; 2], shaped: vec![true; 2] }];
+        let j1 = [0x31u8; 32]; let mut j1b = j1; j1b[0] ^= 4;
+        let ctx1 = round_context(7, false, b"A", b"B", &roads);
+        let (a1, mut b1) = (Secret::from_round(round_value(&j1, &ctx1)).unwrap(), Secret::from_round(round_value(&j1b, &ctx1)).unwrap());
+        b1.freeze().unwrap();
+        assert!(matches!(a1.answer_clear(), Clear::Dropped));
+        assert!(b1.heard_dropped().is_none());
+        let v2 = round_value(&[0x52u8; 32], &round_context(7, false, b"B", b"A", &roads));
+        let (mut a, mut b) = (Secret::from_round(v2).unwrap(), Secret::from_round(v2).unwrap());
+        let (ka, kb) = run(&mut a, &mut b, false, X, b"t1", [false, true, true]);
+        assert!(ka.is_some() && kb.is_none() && a.proven() && !b.proven());
+        b.freeze().unwrap();
+        // the caller who takes A's round 7's "dropped" for B's round 7 parts the pair
+        assert!(b.heard_dropped().is_none());
+        assert!(a.proven());
     }
 
     #[test]
@@ -1014,10 +1060,14 @@ mod tests {
         dv.half = Half::Idle;
         match (said, dv.s.take()) {
             (Said::Frozen, None) => told[f].push(Said::Dropped),
-            (Said::Frozen, Some(s)) => match s.answer_clear() {
-                Clear::Kept(s) => { dv.s = Some(s); told[f].push(Said::Kept); }
-                // the stored state is deleted before "dropped" is sent
-                Clear::Dropped => { dv.stored = None; told[f].push(Said::Dropped); }
+            (Said::Frozen, Some(mut s)) => loop {
+                match s.answer_clear() {
+                    Clear::Kept(k) => { dv.s = Some(k); told[f].push(Said::Kept); break; }
+                    // a proven state not yet stored is stored, and then the answer is given
+                    Clear::Unsaved(k) => { dv.stored = Some(k.save()); s = k; }
+                    // the stored state is deleted before "dropped" is sent
+                    Clear::Dropped => { dv.stored = None; told[f].push(Said::Dropped); break; }
+                }
             },
             (Said::Kept, Some(mut s)) => { s.heard_kept(); dv.stored = Some(s.save()); dv.s = Some(s); }
             (Said::Dropped, Some(s)) => match s.heard_dropped() { Some(s) => dv.s = Some(s), None => dv.stored = None },
@@ -1168,6 +1218,111 @@ mod tests {
                 false
             }
             _ => panic!("seed {seed}: one end kept the value and the other dropped it"),
+        }
+    }
+
+    /// What the sixth read broke (reports/LINK_REPORT_6.md, B1): a "kept" said from a proven
+    /// state that was not yet stored. The end then stops, loads its older state, is not proven,
+    /// and a late "frozen" makes it drop a value the far end went on to prove. Version 8 says
+    /// "kept" only from a stored state: until then `answer_clear` gives `Unsaved`.
+    #[test]
+    fn review6_kept_is_said_only_from_a_stored_state() {
+        let v = round_value(&bytes(40), b"ctx");
+        let (mut x, mut y) = (Secret::from_round(v).unwrap(), Secret::from_round(v).unwrap());
+        store(&x);
+        let y_stored = y.save();
+        {   // y takes x's proof and finishes; y's proof is lost; no key is used
+            let (mut ay, _lost) = y.answer(FI, FR, X, b"s1").unwrap();
+            let (_ax, px) = x.offer(FI).and_then(|o| o.open(FR, X, b"s1")).unwrap();
+            assert_eq!(ay.accept(&px), Ok(None));
+            assert!(ay.finish().unwrap().is_some());
+        }
+        assert!(y.proven() && !x.proven() && !y.saved.get());
+        x.freeze().unwrap(); store(&x);
+        // "frozen" reaches y: nothing is said until the proven state is stored
+        let y_mem = match y.answer_clear() { Clear::Unsaved(s) => s, _ => panic!("an answer from an unstored state") };
+        // y stops before storing: its newest stored state is not proven, and x is still frozen
+        drop(y_mem);
+        let y = Secret::load(&y_stored).unwrap();
+        assert!(!y.proven() && x.frozen());
+        // x says "frozen" again; y, not proven, drops; x follows. Neither was proven.
+        assert!(matches!(y.answer_clear(), Clear::Dropped));
+        assert!(x.heard_dropped().is_none());
+        // and an end that stores first says "kept"
+        let (mut a, mut b) = (Secret::from_round(v).unwrap(), Secret::from_round(v).unwrap());
+        store(&a); store(&b);
+        {   let (mut ab, _lost) = b.answer(FI, FR, X, b"s1").unwrap();
+            let (_aa, pa) = a.offer(FI).and_then(|o| o.open(FR, X, b"s1")).unwrap();
+            assert_eq!(ab.accept(&pa), Ok(None)); ab.finish().unwrap(); }
+        a.freeze().unwrap();
+        let b = match b.answer_clear() { Clear::Unsaved(s) => s, _ => panic!() };
+        store(&b);
+        assert!(matches!(b.answer_clear(), Clear::Kept(_)));
+    }
+
+    /// The same read (G1): a "frozen" that comes back to the end that said it, believed, drops
+    /// a frozen end whose far end is proven. An end believes a message of the clear only when
+    /// the far device signed it.
+    #[test]
+    fn review6_a_reflected_frozen_is_believed_only_by_a_caller_that_breaks_the_signer_rule() {
+        let v = round_value(&bytes(40), b"ctx");
+        let (mut x, mut y) = (Secret::from_round(v).unwrap(), Secret::from_round(v).unwrap());
+        store(&x); store(&y);
+        { let (mut ay, _l) = y.answer(FI, FR, X, b"s1").unwrap();
+          let (_ax, px) = x.offer(FI).and_then(|o| o.open(FR, X, b"s1")).unwrap();
+          assert_eq!(ay.accept(&px), Ok(None)); ay.finish().unwrap(); }
+        store(&y); x.freeze().unwrap(); store(&x);
+        assert!(matches!(x.answer_clear(), Clear::Dropped)); // x took its own "frozen"
+        assert!(y.proven());
+    }
+
+    /// The sixth read's driver (LINK_REPORT_6.md, B1), on the reference's own clear driver: a
+    /// caller that stores a finished session late, as condition 6 allows while no key is used,
+    /// and hears any message ever sent, any number of times. Returns whether an end dropped a
+    /// value the far end holds proven and stored. Version 7 did in 4 of 20,000 histories.
+    fn lazy_store_history(seed: u64, steps: usize) -> bool {
+        let mut state = seed.wrapping_mul(0x9e3779b97f4a7c15) ^ 0x0b11d6;
+        let mut next = move |n: u64| -> u64 { state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (state >> 33) % n };
+        let v = round_value(&bytes(60), b"ctx");
+        let dev = |v: [u8; 32]| { let s = Secret::from_round(v).unwrap(); let stored = s.save(); Clearing { s: Some(s), half: Half::Idle, stored: Some(stored), next_round: 0 } };
+        let mut d = [dev(v), dev(v)];
+        let mut told: [Vec<Said>; 2] = [Vec::new(), Vec::new()];
+        let mut pending = [false; 2];
+        for step in 0..steps {
+            let e = next(2) as usize; let f = 1 - e;
+            let pick = next(12);
+            match if pick < 2 { 0 } else if pick < 4 { 1 } else if pick < 8 { 2 } else if pick < 10 { 3 } else { 4 } {
+                0 => {
+                    if !d.iter().all(|x| x.s.as_ref().map_or(false, |s| !s.frozen())) { continue; }
+                    for k in 0..2 { if pending[k] { d[k].stored = Some(d[k].s.as_ref().unwrap().save()); pending[k] = false; } }
+                    let lost = [next(2) == 0, next(2) == 0, next(2) == 0];
+                    let t = [step as u8, (step >> 8) as u8, 7];
+                    let (lo, hi) = d.split_at_mut(1);
+                    let (a, b) = (lo[0].s.as_mut().unwrap(), hi[0].s.as_mut().unwrap());
+                    let (ka, kb) = if e == 0 { run_unstored(a, b, false, X, &t, lost) } else { let (kb, ka) = run_unstored(b, a, false, X, &t, lost); (ka, kb) };
+                    for (k, out) in [(0usize, ka), (1usize, kb)] {
+                        if out.is_some() { if next(2) == 0 { d[k].stored = Some(d[k].s.as_ref().unwrap().save()); } else { pending[k] = true; } }
+                    }
+                }
+                1 => { if pending[e] { continue; }
+                       if let Some(s) = d[e].s.as_mut() { if s.freeze().is_ok() { d[e].stored = Some(s.save()); told[f].push(Said::Frozen); } } }
+                2 => { if told[e].is_empty() { continue; }
+                       let said = told[e][next(told[e].len() as u64) as usize];
+                       hear(&mut d, &mut told, e, said);
+                       if d[e].s.as_ref().map_or(true, |s| s.saved.get()) { pending[e] = false; } }
+                3 => { if let Some(st) = d[e].stored.as_ref() { if d[e].s.is_some() { d[e].s = Some(Secret::load(st).unwrap()); pending[e] = false; } } }
+                _ => { if pending[e] { d[e].stored = Some(d[e].s.as_ref().unwrap().save()); pending[e] = false; } }
+            }
+            for k in 0..2 { if d[k].s.is_none() && !pending[1 - k] && d[1 - k].s.as_ref().map_or(false, |s| s.proven()) { return true; } }
+        }
+        false
+    }
+
+    #[test]
+    fn review6_a_late_store_and_a_late_frozen_drop_nothing_the_far_end_proved() {
+        let n: u64 = std::env::var("LINK_LATE_STORE").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
+        for seed in [2504u64, 17100, 18668, 19373].into_iter().chain(0..n) {
+            assert!(!lazy_store_history(seed, 120), "seed {seed}: an end dropped a value the far end proved");
         }
     }
 

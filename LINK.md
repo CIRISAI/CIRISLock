@@ -6,7 +6,7 @@ roads. Everything it derives rests on HMAC-SHA256, under four stated assumptions
 HMAC-SHA256 as a whole and two about SHA-256 beneath it. Nothing it derives is
 information-theoretic. Only the split of a round is.**
 
-*Version 6, 13 December 2026. Version 1 was read blind and broken: one relay, with the other
+*Version 7, 13 December 2026. Version 1 was read blind and broken: one relay, with the other
 roads cut off, chose the value an end joined (`reports/LINK_REPORT_1.md`,
 `history/cirislink_v1_broken.rs`). Version 2 answered that. A second blind read, by two readers,
 found no break and three faults: a round held and not saved before its proof left could be lost
@@ -32,11 +32,14 @@ reference marks a first round's value proven when a round's confirmation finishe
 page said only a session did. It also found two claims stated for more than they give, and
 several things an implementer needs that were not written (`reports/LINK_REPORT_5.md`,
 `history/cirislink_v5.rs`). Version 6 answers those, and its stored state says whether a secret
-was traded at contact. Version 6 has not itself been attacked from outside. The reference is
-`cirislink.rs`: one file, the standard library only, 36 tests.
+was traded at contact. Version 7 adds the clear: two ends end a first round's value that
+neither proved, and never one a far end has proven. Neither version 6 nor version 7 has been
+attacked from outside. The reference is `cirislink.rs`: one file, the standard library only,
+42 tests.
 `lean/Link.lean` proves its step rule for any number of sessions, its round rule for any
-number of rounds taken one after another, and that halves opened at different times reach no
-pair of ends the simpler model does not. The reference is a statement of the design that can be run. It is not hardened software
+number of rounds taken one after another, that halves opened at different times reach no
+pair of ends the simpler model does not, and that the clear never drops a value the far end
+has proven or could still prove. The reference is a statement of the design that can be run. It is not hardened software
 and guards nothing yet.*
 
 This is the second part of this repository. The first, the lock (`README.md`, `cirislock.rs`),
@@ -138,10 +141,11 @@ the 15 it would hold had a round been mixed in: `step^a(mixed(step^b v, r))` for
 | `attempt.finish()` | only if confirmed: gives the session key, replaces the value by `step` of itself, overwrites the old one |
 | `round_split`, `RoundJoin` | `split` and `Joiner` of `cirislock.rs` for 32 bytes: one share for each road, and each share taken only from the road it arrived by. Place `i` is road `i` of the report. The joiner makes the context itself, from its own round and the report it is given, and refuses a report with another number of roads. `take_first` gives a first round's secret; `take_later` holds a later round's value in the secret it is for |
 | `round_context`, `round_value` | what was joined, bound to the round's name, whether it is a first round or a later one, the two devices (the one that split the round first) and the whole road report: every relay of every road, in the report's order, and what the report says of every hop |
-| `Secret::from_round(value)` | the value of a first round. It is not strong. It is a secret only after one attempt under it, a session or the confirmation of a later round, has confirmed and been finished. Until then it is tried first in every session and is never dropped by one end alone |
+| `Secret::from_round(value)` | the value of a first round. It is not strong. It is a secret only after one attempt under it, a session or the confirmation of a later round, has confirmed and been finished. Until then it is tried first in every session and is never dropped by one end alone: the clear ends it at both ends |
+| `freeze`, `answer_clear`, `heard_kept`, `heard_dropped` | the clear (below). `freeze` refuses a secret that is proven or strong (`Kept`); a frozen secret refuses `offer`, `offer_round`, `answer`, `answer_round`, `hold_round` and `take_later` (`Frozen`). `answer_clear` keeps a secret that is proven or strong and drops any other, a frozen one too. `heard_kept` thaws a frozen secret; `heard_dropped` drops a frozen one and keeps any other |
 | `hold_round`, `offer_round`, `answer_round`, `offer.open_round`, `void_round` | a later round is held, confirmed under the old secret and the new value together by an attempt of its own kind, offered, answered and opened as a session is, and then replaces the value by `mixed`. Its confirmation gives no session key. No new round is held until a session has confirmed and been finished after the last one was mixed in. That guard is the one the proof of the round rule is made under. A reviewer ran the reference without it and found no failure (`reports/LINK_REPORT_3.md`); it is kept so that the reference is the machine the proof is about |
 | `exclusive(report)` | true when the report shows at least two roads, at least one relay on each, every hop between devices that have met, every hop shaped, no device twice in the report and no owner on two roads. Two devices have met when they hold a strong secret: one a first round made does not make them met |
-| `save`, `load` | the whole durable state: 77 bytes, the last 8 a check against accidents. `load` refuses a state whose check fails or whose length is wrong (`Damaged`), and a state of the right length and check whose shape no `save` gives (`Malformed`). The check's key is public: it is no defence against anyone who can write the store. `offer`, `offer_round`, `answer` and `answer_round` refuse a state that has changed since `save` last handed it out. The mark that lets a round be dropped is not stored: a loaded state may not drop its round until a session has confirmed again |
+| `save`, `load` | the whole durable state: 78 bytes, the last 8 a check against accidents. `load` refuses a state whose check fails or whose length is wrong (`Damaged`), and a state of the right length and check whose shape no `save` gives (`Malformed`). The check's key is public: it is no defence against anyone who can write the store. `offer`, `offer_round`, `answer` and `answer_round` refuse a state that has changed since `save` last handed it out. The mark that lets a round be dropped is not stored: a loaded state may not drop its round until a session has confirmed again |
 
 The exchange that gives `x`, and the cipher that uses the session key, are outside this file. In
 the network this is written for the exchange is a key encapsulation between the two devices, `x`
@@ -175,6 +179,50 @@ gives any proof ever made to any half it fits. It proves that whenever neither e
 open the two are a pair the simpler model reaches. It assumes that an end is shown only fresh
 bytes that were already made, and it leaves storage out (constraint 5 says how a stop is read).
 
+## The clear
+
+A first round that never confirms leaves each end with a value it cannot prove: a share was
+altered on its road, or every proof was lost. Neither end can drop it alone, because one lost
+proof leaves one end proven and the other not, and an end cannot tell that from an altered
+share (constraint 3). The clear ends such a value at both ends with three messages. The layer
+above carries them as it carries its rows: each is signed by the device that sends it and
+names the round and both devices.
+
+1. An end that is not proven FREEZES (`freeze`): from then on it makes no proof under the
+   value, opens no half and takes no round. It stores that, then says "frozen", and says it
+   again until it hears an answer. A secret that is proven, or was traded at contact, is never
+   frozen.
+2. The far end gives up any half it has open and ANSWERS (`answer_clear`). If it is proven, or
+   its secret was traded at contact, it keeps the value and says "kept". Otherwise it drops the
+   value, deletes the stored state, and then says "dropped". An end that holds nothing of the
+   round answers "dropped", gives up its joiner if it has one, and never joins that round
+   afterward.
+3. The frozen end HEARS. On "kept" it thaws (`heard_kept`), and the next session repairs the
+   pair. On "dropped" it drops the value too (`heard_dropped`). An end that is not frozen keeps
+   its value whatever it hears.
+
+Why no end drops a value the far end has proven, or could still prove. An end becomes proven
+only by taking a proof in a half of its own, and neither a frozen end nor one that has dropped
+has a half. The far end answers "dropped" only when it is not proven, and then takes nothing
+more: when the frozen end hears "dropped", the far end is not proven and never will be. An end
+that hears "frozen" and drops is not proven, so it never said "kept" and now never will. The
+far end that said "frozen" is frozen or has dropped, thaws only on "kept", and so is never
+proven either. Two ends that freeze at once both drop. A late or repeated message changes
+nothing: "kept" comes only from a proven end, which stays proven, and "dropped" only from an
+end that has dropped. Who made the proof an end takes does not enter, so this holds when
+someone on every road of the round made it. `lean/Link.lean`, its fourth part, proves this for
+any history of the three messages, lost, delayed, repeated and reordered, with an end that may
+become proven at any step while it holds the value and is not frozen. A random test runs it on the reference, against the
+same network the staggered test uses, with devices that stop and reload.
+
+What it costs. The clear's messages are only as good as their signatures. The forging attacker
+can say "frozen" for an end that never froze, or "dropped" for one that kept its value, and so
+leave one end proven and the other with nothing. That parts the two until they meet. It reveals
+nothing: a proven end never drops its value whatever it is told, so it holds no session
+without it. The clear also ends no value an end has proven. A first round that someone on every
+road joined can leave one end proven by that someone, and that end keeps the value; the two
+people end it, by meeting.
+
 ## The bytes
 
 What the derivations above leave to the code, written out. Every number is one byte unless a
@@ -189,8 +237,9 @@ width is given.
 | `x`, `context` | as given, with no length before them: each is the rest of its message |
 | `transcript` | the length of the initiator's fresh bytes, 8 bytes, and those bytes; the same for the responder's; then what the caller gave, with no length before it |
 | `context` | the 16 bytes `ciris-link/round`; the round's name, 8 bytes; 0x00 for a first round or 0x01 for a later one; the length of `from`, 8 bytes, and `from`; the same for `to`; the number of roads, 8 bytes; then for each road: the number of relays, 8 bytes; each relay as its device, 8 bytes, and its owner, 8 bytes; the length of the road's list of hops met, 8 bytes, and one byte for each entry, 0x01 if the hop's two devices have met and 0x00 if not; the length of its list of hops shaped, 8 bytes, and one byte for each entry in the same way |
-| a stored state, 77 bytes | 0x05, the number of this layout; four bytes, each 0x00 or 0x01: proven, a round is held, settled, strong; the value, 32 bytes; the held round's value, 32 bytes, all zero if none; the check, 8 bytes: the first 8 of `H(S, the 69 bytes before it)` |
-| the four flags | **proven**: 0 from `trade` and `from_round`; set by `finish` of either kind; never cleared. **a round is held**: set by `hold_round`; cleared by `void_round`, by `finish` of a round's confirmation, and by `accept` when the proof matched under a mixed value. **settled**: 1 from `trade` and `from_round`; set by `finish` of a session; cleared by `finish` of a round's confirmation and by `accept` when the proof matched under a mixed value. **strong**: 1 from `trade`, 0 from `from_round`; nothing changes it |
+| a stored state, 78 bytes | 0x06, the number of this layout; five bytes, each 0x00 or 0x01: proven, a round is held, settled, strong, frozen; the value, 32 bytes; the held round's value, 32 bytes, all zero if none; the check, 8 bytes: the first 8 of `H(S, the 70 bytes before it)` |
+| the five flags | **proven**: 0 from `trade` and `from_round`; set by `finish` of either kind; never cleared. **a round is held**: set by `hold_round`; cleared by `void_round`, by `finish` of a round's confirmation, and by `accept` when the proof matched under a mixed value. **settled**: 1 from `trade` and `from_round`; set by `finish` of a session; cleared by `finish` of a round's confirmation and by `accept` when the proof matched under a mixed value. **strong**: 1 from `trade`, 0 from `from_round`; nothing changes it. **frozen**: 0 from `trade` and `from_round`; set by `freeze`; cleared by `heard_kept`; never 1 with proven or strong |
+| a clear's message | the layer above's, signed by its sender: which of "frozen", "kept" and "dropped" it is, the round's name and the two devices |
 | a share | the round's name, its place, the count of shares and 32 bytes. The reference holds these as fields; how a share is written on a road is the layer above's |
 
 Every multi-byte number in a context is big-endian. A label carries no version: the reference's
@@ -231,7 +280,8 @@ version is not part of anything derived.
    session with that device that did not confirm here. Otherwise the forging attacker removes
    the secret by standing in the middle and acting as if it had been lost. Dropping a secret is
    an act of the two people, at both ends. A first round's value that has not confirmed is not
-   dropped by one end either: one lost proof leaves one end proven and the other not, and an end
+   dropped by one end either, only by the clear, at both ends: one lost proof leaves one end
+   proven and the other not, and an end
    cannot tell that from an altered share. An end that is not yet proven tries the value first
    in every session. It guards nothing with it yet, shows the pair as it stood before the round,
    and may still hold a session without it. The far end, if it is proven, will refuse that
@@ -322,11 +372,13 @@ version is not part of anything derived.
 - **Against the forging attacker, signed rows prove nothing.** What stands is what each end knows
   in person: the devices it met. Constraints 1, 3 and 4 hold against it. The owner checks behind
   `exclusive` do not.
-- **A first round that never confirms leaves a value that only the people can clear**: at the
-  end that split it, and at the other end if it joined one. Whoever can alter one share can
+- **A first round that never confirms leaves a value that the two ends clear together**: at
+  the end that split it, and at the other end if it joined one. Whoever can alter one share can
   cause that, each time, and whoever sends a second share for its road leaves the joining end
-  with nothing and the splitting end with a value. Until it is cleared the two
-  devices stand as they did before the round, and can make no new first round.
+  with nothing and the splitting end with a value. Until it is cleared the two devices stand as
+  they did before the round, and can make no new first round. The clear takes three messages
+  and rests on their signatures: the forging attacker can use it to part two ends, one of them
+  proven, until they meet.
 - **A secret traded at contact is strong and one made by a first round is weak**, in the lock's
   words. The stored state says which (`strong()`), and no step and no later round changes it. The first never travelled, and nobody else can know it exists. The second was made of
   shares on roads: it is as secret as its roads were separate, and every third party on a road
@@ -413,6 +465,25 @@ file beside it asks for Mathlib, which only `lean/Lock.lean` uses. It proves `ne
 - the limit of four different bad proofs on an attempt, which acts as a loss;
 - the flag that lets a round be dropped, which the reference never saves and the model keeps;
 - the flag that says a secret was traded at contact, which changes nothing in the machine.
+
+Its fourth part, the clear, is a model of its own. It proves `never_drops_a_proven_value`,
+`never_proven_after` and `clear_ends`: no end drops a value the far end has proven; once an
+end has dropped, the far end is never proven after; and from any state a frozen end is thawed
+or dropped after at most two steps, the far end's answer and its hearing of it. It leaves out:
+
+- sessions and their proofs: an end may become proven at any step while it holds the value and
+  is not frozen, whoever made the proof. The reference takes a proof only in a half that was
+  already there when it was made, and a frozen end has no half, so the model has every history
+  the reference has, and more;
+- signatures: a message comes from the end it names. Against the forging attacker that is not
+  so, and "What it costs" above says what follows;
+- other rounds: there is one value, so a message of another round is not in the model. The
+  round's name in every message, and a name never used twice, keep them apart;
+- storage: the frozen state is stored before "frozen" leaves, and the stored state deleted
+  before "dropped" leaves;
+- a secret traded at contact: it is never frozen and always kept, so it drops nothing;
+- a joiner that has not finished: it is an end that holds the value and has made no proof, and
+  answering "dropped" gives it up.
 
 ## Prior art
 

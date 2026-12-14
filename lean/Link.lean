@@ -38,6 +38,14 @@ are in one of its shapes (`async_quiet_J`) and one clean session confirms them a
 (`async_never_parted`); and two halves of one session that both confirmed hold one value
 (`async_confirmed_agree`).
 
+THE CLEAR is the fourth part (`namespace Clear`, at the end), a model of its own: two ends of a
+first round's value, three messages that stay deliverable for ever, and an end that may become
+proven at any step while it holds the value and is not frozen. It proves that no end drops a
+value the far end has proven (`never_drops_a_proven_value`), or one the far end could still
+prove (`never_proven_after`), and that from any state a frozen end is thawed or dropped after
+at most two steps, the far end's answer and its hearing of it (`clear_ends`). What it leaves out
+is said at its head.
+
 WHAT IS NOT MODELLED.
   - The hash itself. "One key" is proved as "one value"; one key also needs one exchange output
     and one transcript, which is the caller's.
@@ -1988,3 +1996,171 @@ example : ∃ st : AState, AReach st ∧ st.a.half = none ∧ st.b.half = none �
   exact ⟨_, h11, rfl, rfl, by decide, by decide⟩
 
 end Link
+
+/-! ## Clearing a first round that never confirmed
+
+Two ends hold a first round's value, or what each joined of it. Either may give up on it, but
+neither may drop a value the far end has proven, or could still prove: that far end would then
+refuse every session without it. The clear is three messages. An end that is not proven
+FREEZES: it makes no proof under the value from then on, and says so. The far end ANSWERS: if
+it is proven, or traded the secret at contact, it keeps it and says so, and the frozen end
+thaws; otherwise it drops the value and says so. The frozen end that hears the far end dropped
+drops too.
+
+Ends are named by `Bool`, and `!x` is the far end of `x`. A message, once sent, stays in the
+network for ever and may be delivered any number of times, in any order, or never: so loss,
+delay, repetition and reordering are all histories here. An end that holds the value and is
+not frozen may become proven at any step: by a proof the far end made at any time, before its
+freeze or after, or by one made by whoever was on every road of the round. The reference takes a
+proof only in a half that was already there when it was made, and a frozen end has no half; so
+this model has every history the reference has, and more. That a
+message comes from the far end is the layer above's: the messages are signed by the far
+device's key, and a bounded attacker forges none.
+
+Left out: messages of another round (the round's name keeps them apart); storage (the frozen
+state is stored before "frozen" leaves, the stored state deleted before "dropped" leaves); a
+secret traded at contact, which is never frozen and always kept; and a joiner that has not
+finished, which is an end that holds the value and has made no proof. -/
+
+namespace Clear
+
+def upd (f : Bool → Bool) (x : Bool) (b : Bool) : Bool → Bool := fun z => if z = x then b else f z
+
+structure S where
+  proven  : Bool → Bool
+  frozen  : Bool → Bool
+  dropped : Bool → Bool
+  frz     : Bool → Bool   -- `x` has sent "frozen"
+  keep    : Bool → Bool   -- `x` has answered "kept"
+  gone    : Bool → Bool   -- `x` has answered "dropped"
+
+def init : S := ⟨fun _ => false, fun _ => false, fun _ => false, fun _ => false,
+  fun _ => false, fun _ => false⟩
+
+inductive Step : S → S → Prop
+  /-- `y` takes a proof, and is proven: only while it holds the value and is not frozen. -/
+  | take (s : S) (y : Bool) : s.dropped y = false → s.frozen y = false →
+      Step s { s with proven := upd s.proven y true }
+  /-- `x`, not proven, freezes and says so. -/
+  | freeze (s : S) (x : Bool) : s.dropped x = false → s.proven x = false →
+      Step s { s with frozen := upd s.frozen x true, frz := upd s.frz x true }
+  /-- `y` hears the far end froze, and is proven: it keeps the value and says so. -/
+  | keep (s : S) (y : Bool) : s.frz (!y) = true → s.dropped y = false → s.proven y = true →
+      Step s { s with keep := upd s.keep y true }
+  /-- `y` hears the far end froze, and is not proven: it drops the value and says so. -/
+  | drop (s : S) (y : Bool) : s.frz (!y) = true → s.dropped y = false → s.proven y = false →
+      Step s { s with dropped := upd s.dropped y true, gone := upd s.gone y true }
+  /-- A frozen `x` hears the far end kept it, and thaws. -/
+  | thaw (s : S) (x : Bool) : s.frozen x = true → s.dropped x = false → s.keep (!x) = true →
+      Step s { s with frozen := upd s.frozen x false }
+  /-- A frozen `x` hears the far end dropped it, and drops it too. -/
+  | follow (s : S) (x : Bool) : s.frozen x = true → s.dropped x = false → s.gone (!x) = true →
+      Step s { s with dropped := upd s.dropped x true }
+
+inductive Reach : S → Prop
+  | init : Reach init
+  | step {s t : S} : Reach s → Step s t → Reach t
+
+/-- What every reachable state looks like. -/
+def Inv (s : S) : Prop := ∀ x : Bool,
+  (s.frozen x = true → s.proven x = false) ∧
+  (s.dropped x = true → s.proven x = false) ∧
+  (s.keep x = true → s.proven x = true) ∧
+  (s.gone x = true → s.dropped x = true) ∧
+  (s.dropped x = true → s.frozen (!x) = true ∨ s.dropped (!x) = true) ∧
+  (s.frz x = true → s.frozen x = true ∨ s.dropped x = true ∨ s.keep (!x) = true) ∧
+  (s.dropped x = true → s.gone x = true ∨ s.dropped (!x) = true) ∧
+  (s.frozen x = true → s.frz x = true)
+
+theorem inv_init : Inv init := by
+  intro x; simp [init]
+
+theorem inv_step {s t : S} (h : Inv s) (st : Step s t) : Inv t := by
+  obtain ⟨a0, b0, c0, d0, e0, f0, g0, i0⟩ := h false
+  obtain ⟨a1, b1, c1, d1, e1, f1, g1, i1⟩ := h true
+  cases st with
+  | take y _ _ => intro z; cases y <;> cases z <;> simp_all [upd]
+  | freeze x _ _ => intro z; cases x <;> cases z <;> simp_all [upd]
+  | keep y _ _ _ => intro z; cases y <;> cases z <;> simp_all [upd]
+  | drop y _ _ _ => intro z; cases y <;> cases z <;> simp_all [upd]
+  | thaw x _ _ _ => intro z; cases x <;> cases z <;> simp_all [upd]
+  | follow x _ _ _ => intro z; cases x <;> cases z <;> simp_all [upd]
+
+theorem inv_of_reach {s : S} (r : Reach s) : Inv s := by
+  induction r with
+  | init => exact inv_init
+  | step _ st ih => exact inv_step ih st
+
+/-- **No end drops a value the far end has proven.** -/
+theorem never_drops_a_proven_value {s : S} (r : Reach s) (x : Bool) (hd : s.dropped x = true) :
+    s.proven (!x) = false := by
+  have h := inv_of_reach r
+  rcases (h x).2.2.2.2.1 hd with hf | hg
+  · exact (h (!x)).1 hf
+  · exact (h (!x)).2.1 hg
+
+/-- A dropped value stays dropped. -/
+theorem dropped_stays {s t : S} (st : Step s t) (x : Bool) (hd : s.dropped x = true) :
+    t.dropped x = true := by
+  cases st <;> simp_all [upd] <;> split <;> simp_all
+
+/-- **Nor one the far end could still prove**: once an end has dropped, the far end is never
+proven in any state reachable from there. -/
+theorem never_proven_after {s t : S} (r : Reach s) (st : Step s t) (x : Bool)
+    (hd : s.dropped x = true) : t.proven (!x) = false :=
+  never_drops_a_proven_value (Reach.step r st) x (dropped_stays st x hd)
+
+/-- Any number of steps. -/
+inductive Steps : S → S → Prop
+  | refl (s : S) : Steps s s
+  | tail {s t u : S} : Steps s t → Step t u → Steps s u
+
+/-- **The clear can always end.** From any reachable state, a frozen end that has not dropped
+is thawed or dropped after at most two steps: the far end's answer, and its hearing of it. -/
+theorem clear_ends {s : S} (r : Reach s) (x : Bool) (hf : s.frozen x = true)
+    (hd : s.dropped x = false) :
+    ∃ t, Steps s t ∧ (t.frozen x = false ∨ t.dropped x = true) := by
+  have h := inv_of_reach r
+  have hfrz : s.frz x = true := (h x).2.2.2.2.2.2.2 hf
+  have hfrz' : s.frz (!(!x)) = true := by rw [Bool.not_not]; exact hfrz
+  cases hdy : s.dropped (!x) with
+  | true =>
+    have hg : s.gone (!x) = true := by
+      rcases (h (!x)).2.2.2.2.2.2.1 hdy with g | g
+      · exact g
+      · rw [Bool.not_not] at g; rw [g] at hd; cases hd
+    exact ⟨_, Steps.tail (Steps.refl s) (Step.follow s x hf hd hg), Or.inr (by simp [upd])⟩
+  | false =>
+    cases hpy : s.proven (!x) with
+    | true =>
+      have k := Step.keep s (!x) hfrz' hdy hpy
+      refine ⟨_, Steps.tail (Steps.tail (Steps.refl s) k) (Step.thaw _ x ?_ ?_ ?_), Or.inl ?_⟩
+      · simpa using hf
+      · simpa using hd
+      · simp [upd]
+      · simp [upd]
+    | false =>
+      have k := Step.drop s (!x) hfrz' hdy hpy
+      refine ⟨_, Steps.tail (Steps.tail (Steps.refl s) k) (Step.follow _ x ?_ ?_ ?_), Or.inr ?_⟩
+      · simpa using hf
+      · cases x <;> simp_all [upd]
+      · simp [upd]
+      · simp [upd]
+
+/-- The model is not empty: an end freezes, the far end, not proven, drops, and the first end
+follows. Both are clear. -/
+example : ∃ s, Reach s ∧ s.dropped true = true ∧ s.dropped false = true := by
+  have r1 := Reach.step Reach.init (Step.freeze init true rfl rfl)
+  have r2 := Reach.step r1 (Step.drop _ false rfl rfl rfl)
+  have r3 := Reach.step r2 (Step.follow _ true rfl rfl rfl)
+  exact ⟨_, r3, rfl, rfl⟩
+
+/-- And a far end that took a proof keeps the value: the frozen end thaws, both still hold it. -/
+example : ∃ s, Reach s ∧ s.proven false = true ∧ s.frozen true = false ∧ s.dropped true = false := by
+  have r1 := Reach.step Reach.init (Step.take init false rfl rfl)
+  have r2 := Reach.step r1 (Step.freeze _ true rfl rfl)
+  have r3 := Reach.step r2 (Step.keep _ false rfl rfl rfl)
+  have r4 := Reach.step r3 (Step.thaw _ true rfl rfl rfl)
+  exact ⟨_, r4, rfl, rfl, rfl⟩
+
+end Clear

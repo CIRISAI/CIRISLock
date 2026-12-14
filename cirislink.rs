@@ -1,4 +1,4 @@
-//! CIRISLink, reference, version 8. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 9. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
@@ -34,8 +34,12 @@
 //! version 7: a "kept" said from a proven state not yet stored, then a stop and a late
 //! "frozen", dropped a value the far end had proven; and a round's name used twice let a
 //! replayed "dropped" do the same. Version 8 says "kept" only from a stored state
-//! (`Clear::Unsaved`), and knows a round by its name and the device that split it. Every read so far
-//! was blind and made for this page; none has come from outside. Every attack the reference CAN refuse is a
+//! (`Clear::Unsaved`), and knows a round by its name and the device that split it. A seventh
+//! blind read found no break and no fault, and that a proven end was let forget the name of
+//! the round that made its secret, so that it answered a "frozen" with "dropped". Version 9
+//! keeps the name beside every secret a first round made, and a round's name ends in its
+//! splitter's bit (`RoundJoin` refuses any other). Every read so far was blind and made for
+//! this page; none has come from outside. Every attack the reference CAN refuse is a
 //! test below.
 //!
 //! `cirislock.rs` rests on no hard problem. THIS FILE DOES. Everything it derives rests on
@@ -49,7 +53,7 @@
 //!     Bellare, Guenther and Scarlata (2023). The secret message stands alone in its call: no
 //!     other byte is in it.
 //!   COLLISIONS: no two different inputs with one SHA-256 output are found. Two ends whose
-//!     values differ then never confirm each other's proofs.
+//!     values are not within each other's search then never confirm each other's proofs.
 //!   RELATED INPUTS: for a secret uniform `j`, the values H(C, j XOR D), for differences D an
 //!     attacker picks one after another, each after seeing whatever was made from the ones
 //!     before, cannot be told from independent random values. A share altered on its road
@@ -90,7 +94,8 @@
 //!   proof        = H(prk, 11 || role)
 //!   a round's value = H(H(C, joined), 07 || context)   C: thirty-two bytes of 06
 //!   a state's check = first 8 bytes of H(S, state)     S: thirty-two bytes of 08
-//! Under `v`, `mid` and `prk` every message begins with a different byte. Under `kx` and under
+//! Under `v`, `mid` and `prk` the messages begin with different bytes, and two that share one
+//! differ in the next: 03 is followed by the kind, 11 by the role. Under `kx` and under
 //! `C` there is one message, and it is the secret input alone. No output of one line is the key
 //! of another unless it was derived to be. The transcript and the context, which an attacker
 //! may choose, enter under keys that an attacker without the secret does not hold. What an
@@ -108,7 +113,8 @@
 //!     end whose fresh bytes are used twice, or can be guessed, can be made to accept a proof
 //!     whose maker has since moved, and that can part the two ends;
 //!   - an end answers a given offer's fresh bytes once, and an initiator looks only at proofs
-//!     that came with the reply its half was opened on. Otherwise a network that repeats an
+//!     made for the attempt its half was opened on (the reply's, and a moved responder's next
+//!     frame). Otherwise a network that repeats an
 //!     offer can close the attempt;
 //!   - the rest of the transcript names both devices; the caller picks the secret by the peer
 //!     it names;
@@ -131,13 +137,19 @@
 //!     told which road a share came by, and the caller knows that from the device that handed
 //!     it over;
 //!   - an end that is `proven()` holds no session with that device that did not confirm here;
+//!   - a round's name ends in its splitter's bit: 0 when the device whose name sorts first,
+//!     byte by byte, split it, and 1 otherwise (`RoundJoin` refuses any other); a device never
+//!     gives two of its own rounds one name with a peer, so no two rounds of a pair share one;
 //!   - the three messages of a clear ("frozen", "kept", "dropped") are signed by the device that
-//!     sends them, and name the round by its name and the device that split it; a device never
-//!     gives two of its own rounds one name with a peer. Beside each secret not yet proven the
-//!     caller keeps the name and splitter of the round that made it, and believes a message only
-//!     from the device it names and only for that secret. An end that holds nothing of the round
-//!     a "frozen" names answers "dropped", and never joins that round afterward: it gives its
-//!     joiner up;
+//!     sends them and name the round. Beside every secret a first round made, for as long as it
+//!     holds it, proven or not, the caller keeps that round's name, and believes a message only
+//!     from the far device. A "frozen" is answered by `answer_clear` on the secret that round
+//!     made, whatever its state; an end that holds neither a secret nor a joiner of the round
+//!     answers "dropped" and gives its joiner up. Every end that drops a round's value or
+//!     answers "dropped" records the round's name and never joins that round afterward. An end
+//!     freezes when the caller's time has passed with nothing confirmed under the value,
+//!     measured from the later of its making and the last thaw. An end
+//!     whose stored state is proven or strong may say "kept" at once, keeping its half;
 //!   - two devices that split first rounds for each other at once go on with the round split by
 //!     the device whose name sorts first: the other ends its own by the clear, then joins that
 //!     one. The same holds for later rounds, the other dropping its own when `void_round`
@@ -740,8 +752,12 @@ impl RoundJoin {
     }
     /// The round's value, once every road has given its share. The context is made here, from
     /// this joiner's round and the report: a report with another number of roads is refused.
+    /// A round's name ends in its splitter's bit: 0 when `from`, the device that split it, sorts
+    /// first byte by byte, and 1 otherwise. Any other is refused, so no two rounds of a pair
+    /// share a name.
     fn value(&mut self, later: bool, from: &[u8], to: &[u8], roads: &[Road]) -> Result<[u8; 32], Refusal> {
         if roads.len() != self.roads as usize { return Err(Refusal::Malformed); }
+        if from == to || ((self.round_id & 1) == 0) != (from < to) { return Err(Refusal::Malformed); }
         let context = round_context(self.round_id, later, from, to, roads);
         let mut v = self.j.take().map_err(|e| match e { lock::Refusal::Conflict => Refusal::Conflict, _ => Refusal::NotReady })?;
         let mut joined = [0u8; 32]; joined.copy_from_slice(&v); wipe(&mut v);
@@ -919,8 +935,8 @@ mod tests {
     /// The network delivers one offer five times, and the responder answers each copy with new
     /// fresh bytes, giving its last half up each time. Four of the five proofs are honest and
     /// refused, so they are counted, and the attempt closes. The two caller rules of condition 5
-    /// keep that from happening: answer an offer's fresh bytes once, and look only at the proof
-    /// that came with the reply the half was opened on.
+    /// keep that from happening: answer an offer's fresh bytes once, and look only at proofs
+    /// made for the attempt the half was opened on.
     #[test]
     fn review5_a_repeated_offer_closes_an_attempt_unless_the_caller_rules_are_kept() {
         let fresh = |k: u8| -> Vec<u8> { let mut f = FR.to_vec(); f[0] = k; f };
@@ -980,10 +996,10 @@ mod tests {
 
     /// What the sixth read showed (reports/LINK_REPORT_6.md): with one round's name used twice
     /// between two devices, a "dropped" said for the first round, replayed, is taken for the
-    /// second, and a frozen end drops a value the far end has proven. A round is known by its
-    /// name and the device that split it, and no device gives two of its own rounds one name
-    /// with a peer: these two rounds are A's round 7 and B's round 7, and the replay is not
-    /// believed for B's.
+    /// second, and a frozen end drops a value the far end has proven. Since version 9 a round's
+    /// name ends in its splitter's bit, so A's rounds with B have even names and B's odd: these
+    /// two rounds, both named 7, are what a caller that broke that rule makes (`RoundJoin`
+    /// refuses the first of them, `review7_a_rounds_name_ends_in_its_splitters_bit`).
     #[test]
     fn review6_a_round_name_used_twice_lets_a_replayed_dropped_part_a_proven_end() {
         let roads = vec![Road { relays: vec![Relay { device: 1, owner: 10 }], met: vec![true; 2], shaped: vec![true; 2] },
@@ -1002,6 +1018,98 @@ mod tests {
         // the caller who takes A's round 7's "dropped" for B's round 7 parts the pair
         assert!(b.heard_dropped().is_none());
         assert!(a.proven());
+    }
+
+    /// What the seventh read showed (reports/LINK_REPORT_7.md, G1): a layer that kept a round's
+    /// name only beside a secret not yet proven let a proven end answer a "frozen" with
+    /// "dropped", and the clear dropped a value that end had proven. The name is kept beside
+    /// every secret a first round made, proven or not, and a "frozen" is answered on that secret.
+    #[test]
+    fn review7_a_proven_end_keeps_its_rounds_name_and_answers_kept() {
+        struct Layer { s: Option<Secret>, round: Option<u64> }
+        impl Layer {
+            fn hear_frozen(&mut self, r: u64) -> Said {
+                if self.round != Some(r) { return Said::Dropped; }       // holds nothing of that round
+                let s = self.s.take().unwrap();
+                match s.answer_clear() {
+                    Clear::Kept(k) => { self.s = Some(k); Said::Kept }
+                    Clear::Unsaved(k) => { store(&k); self.s = Some(k); self.hear_frozen(r) }
+                    Clear::Dropped => { self.round = None; Said::Dropped }
+                }
+            }
+        }
+        let roads = vec![Road { relays: vec![Relay { device: 1, owner: 10 }], met: vec![true; 2], shaped: vec![true; 2] },
+                         Road { relays: vec![Relay { device: 2, owner: 20 }], met: vec![true; 2], shaped: vec![true; 2] }];
+        let v = round_value(&[0x44u8; 32], &round_context(8, false, b"A", b"B", &roads));
+        let mut a = Layer { s: Some(Secret::from_round(v).unwrap()), round: Some(8) };
+        let mut b = Layer { s: Some(Secret::from_round(v).unwrap()), round: Some(8) };
+        let (kb, ka) = run(b.s.as_mut().unwrap(), a.s.as_mut().unwrap(), false, X, b"s1", [false, true, true]);
+        assert!(kb.is_some() && ka.is_none());
+        // B is proven and keeps the round's name all the same
+        assert!(b.s.as_ref().unwrap().proven() && !a.s.as_ref().unwrap().proven() && b.round == Some(8));
+        a.s.as_mut().unwrap().freeze().unwrap(); store(a.s.as_ref().unwrap());
+        assert_eq!(b.hear_frozen(8), Said::Kept);
+        let a_s = a.s.as_mut().unwrap(); a_s.heard_kept();
+        assert!(!a_s.frozen());
+        // the next session repairs the pair
+        let (ka, kb) = run(a.s.as_mut().unwrap(), b.s.as_mut().unwrap(), false, X, b"s2", NONE);
+        assert!(matches!(ka, Some(Some(_))) && ka == kb && a.s.as_ref().unwrap().proven());
+    }
+
+    /// The same read (G2): a share names its round but not its splitter. A round's name ends in
+    /// its splitter's bit, so a pair's rounds never share a name, and `RoundJoin` refuses a name
+    /// whose bit is not its splitter's.
+    #[test]
+    fn review7_a_rounds_name_ends_in_its_splitters_bit() {
+        let shares = round_split(7, &bytes(40), &[bytes(41).to_vec(), bytes(42).to_vec()]).unwrap();
+        let mut j = RoundJoin::new(7, 3).unwrap();
+        for (i, s) in shares.iter().enumerate() { j.add(i as u16, s).unwrap(); }
+        // A sorts first: A's round 7 is refused, B's round 7 is taken
+        assert_eq!(j.take_first(b"A", b"B", &three_roads()).err(), Some(Refusal::Malformed));
+        assert_eq!(j.take_first(b"A", b"A", &three_roads()).err(), Some(Refusal::Malformed));
+        assert!(j.take_first(b"B", b"A", &three_roads()).is_ok());
+        let shares = round_split(8, &bytes(40), &[bytes(41).to_vec(), bytes(42).to_vec()]).unwrap();
+        let mut j = RoundJoin::new(8, 3).unwrap();
+        for (i, s) in shares.iter().enumerate() { j.add(i as u16, s).unwrap(); }
+        assert_eq!(j.take_first(b"B", b"A", &three_roads()).err(), Some(Refusal::Malformed));
+        assert!(j.take_first(b"A", b"B", &three_roads()).is_ok());
+    }
+
+    /// Two devices that split first rounds for each other at once: A's round 8 goes on, because A
+    /// sorts first. B ends its own round 7 by the clear, A answers "dropped" because it holds
+    /// neither a secret nor a joiner of round 7, and B then joins round 8. A's round is untouched.
+    #[test]
+    fn review7_two_first_rounds_split_at_once_end_in_the_one_whose_splitter_sorts_first() {
+        let roads = three_roads();
+        let (j8, j7) = (bytes(50), bytes(60));
+        let s8 = round_split(8, &j8, &[bytes(51).to_vec(), bytes(52).to_vec()]).unwrap();
+        let s7 = round_split(7, &j7, &[bytes(61).to_vec(), bytes(62).to_vec()]).unwrap();
+        // each splitter holds its own round's value at once
+        let mut a8 = Secret::from_round(round_value(&j8, &round_context(8, false, b"A", b"B", &roads))).unwrap();
+        let mut b7 = Secret::from_round(round_value(&j7, &round_context(7, false, b"B", b"A", &roads))).unwrap();
+        store(&a8); store(&b7);
+        // A's layer: the secrets it holds and the joiners it keeps, each by its round's name.
+        // A never joins round 7, so it keeps no joiner for it.
+        drop(s7);
+        let a_secrets: Vec<(u64, &Secret)> = vec![(8, &a8)];
+        let a_joiners: Vec<u64> = vec![];
+        let a_answers = |r: u64| -> Said {
+            match a_secrets.iter().find(|(n, _)| *n == r) {
+                Some((_, s)) => if s.proven() || s.strong() { Said::Kept } else { Said::Dropped },
+                None => { assert!(!a_joiners.contains(&r)); Said::Dropped }
+            }
+        };
+        // B freezes its round 7 and says "frozen" for it; A answers on round 7, not on its own 8
+        b7.freeze().unwrap(); store(&b7);
+        assert_eq!(a_answers(7), Said::Dropped);
+        assert!(b7.heard_dropped().is_none());        // B drops round 7
+        assert!(!a8.frozen() && !a8.proven());        // A's round 8 is untouched
+        // B joins round 8 and the first session confirms both
+        let mut j = RoundJoin::new(8, 3).unwrap();
+        for (i, s) in s8.iter().enumerate() { j.add(i as u16, s).unwrap(); }
+        let mut b8 = j.take_first(b"A", b"B", &roads).unwrap();
+        let (ka, kb) = run(&mut a8, &mut b8, false, X, b"t", NONE);
+        assert!(matches!(ka, Some(Some(_))) && ka == kb && a8.proven() && b8.proven());
     }
 
     #[test]
@@ -1674,12 +1782,12 @@ mod tests {
     #[test]
     fn a_first_round_over_three_roads_makes_a_secret_only_when_both_hold_one_value() {
         let joined = bytes(40);
-        let shares = round_split(7, &joined, &[bytes(41).to_vec(), bytes(42).to_vec()]).unwrap();
+        let shares = round_split(8, &joined, &[bytes(41).to_vec(), bytes(42).to_vec()]).unwrap();
         assert_eq!(shares.len(), 3);
-        let ctx = round_context(7, false, b"A", b"B", &three_roads());
+        let ctx = round_context(8, false, b"A", b"B", &three_roads());
         // the far end's joiner: its shares, the names it was given and the report it was shown
         let join = |altered: bool, from: &[u8], to: &[u8], roads: &[Road]| {
-            let mut j = RoundJoin::new(7, 3).unwrap();
+            let mut j = RoundJoin::new(8, 3).unwrap();
             assert_eq!(j.take_first(from, to, roads).err(), Some(Refusal::NotReady));
             for (i, s) in shares.iter().enumerate().rev() {
                 let mut s = s.clone();
@@ -1708,16 +1816,16 @@ mod tests {
         // the two devices in the other order, another round, a later round and not a first
         let mut unmet = three_roads(); unmet[0].met[1] = false;
         let mut unshaped = three_roads(); unshaped[1].shaped[0] = false;
-        for ctx_b in [round_context(7, false, b"A", b"B", &unmet), round_context(7, false, b"A", b"B", &unshaped), round_context(7, false, b"B", b"A", &three_roads()),
-                      round_context(8, false, b"A", b"B", &three_roads()), round_context(7, true, b"A", b"B", &three_roads())] {
+        for ctx_b in [round_context(8, false, b"A", b"B", &unmet), round_context(8, false, b"A", b"B", &unshaped), round_context(8, false, b"B", b"A", &three_roads()),
+                      round_context(10, false, b"A", b"B", &three_roads()), round_context(8, true, b"A", b"B", &three_roads())] {
             assert_ne!(round_value(&joined, &ctx), round_value(&joined, &ctx_b));
         }
         // the joiner makes the context from its own round and the report it is given: a joiner
         // for another round takes none of these shares, and a report with another number of
         // roads is refused before anything is taken
-        let mut j8 = RoundJoin::new(8, 3).unwrap();
-        assert_eq!(j8.add(0, &shares[0]), Err(Refusal::Malformed));
-        let mut j = RoundJoin::new(7, 3).unwrap();
+        let mut j10 = RoundJoin::new(10, 3).unwrap();
+        assert_eq!(j10.add(0, &shares[0]), Err(Refusal::Malformed));
+        let mut j = RoundJoin::new(8, 3).unwrap();
         for (i, s) in shares.iter().enumerate() { j.add(i as u16, s).unwrap(); }
         assert_eq!(j.take_first(b"A", b"B", &three_roads()[..2]).err(), Some(Refusal::Malformed));
         // a later round is held in a secret, and only one that would take it
@@ -1727,9 +1835,9 @@ mod tests {
         let (mut free, _) = proven_pair();
         assert_eq!(j.take_later(&mut free, b"A", b"B", &three_roads()), Ok(()));
         assert!(free.holds_round());
-        assert_eq!(free.round, Some(round_value(&joined, &round_context(7, true, b"A", b"B", &three_roads()))));
+        assert_eq!(free.round, Some(round_value(&joined, &round_context(8, true, b"A", b"B", &three_roads()))));
         // a second, different share for one road voids the round
-        let mut j = RoundJoin::new(7, 3).unwrap();
+        let mut j = RoundJoin::new(8, 3).unwrap();
         j.add(0, &shares[0]).unwrap();
         let mut other = shares[0].clone(); other.bytes[3] ^= 9;
         assert_eq!(j.add(0, &other), Err(Refusal::Conflict));
@@ -1740,11 +1848,11 @@ mod tests {
     fn whoever_is_on_one_road_fills_one_place_and_no_other() {
         // Version 1 fell here: the relay on road 0 sent shares for every place down its own road
         // while the other roads were cut, and the end joined a value the relay had chosen.
-        let shares = round_split(7, &bytes(40), &[bytes(41).to_vec(), bytes(42).to_vec()]).unwrap();
-        let mut j = RoundJoin::new(7, 3).unwrap();
+        let shares = round_split(8, &bytes(40), &[bytes(41).to_vec(), bytes(42).to_vec()]).unwrap();
+        let mut j = RoundJoin::new(8, 3).unwrap();
         j.add(0, &shares[0]).unwrap();
         for place in 1..3u16 {
-            let forged = lock::Share { pad_id: 7, index: place, n: 3, bytes: vec![0u8; 32] };
+            let forged = lock::Share { pad_id: 8, index: place, n: 3, bytes: vec![0u8; 32] };
             assert_eq!(j.add(0, &forged), Err(Refusal::WrongRoad));
         }
         assert_eq!(j.take_first(b"A", b"B", &three_roads()).err(), Some(Refusal::NotReady));

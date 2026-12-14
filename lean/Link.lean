@@ -42,8 +42,9 @@ THE CLEAR is the fourth part (`namespace Clear`, at the end), a model of its own
 first round's value, three messages that stay deliverable for ever, and an end that may become
 proven at any step while it holds the value and is not frozen. It proves that no end drops a
 value the far end has proven (`never_drops_a_proven_value`), or one the far end could still
-prove (`never_proven_after`), and that from any state a frozen end is thawed or dropped after
-at most two steps, the far end's answer and its hearing of it (`clear_ends`). What it leaves out
+prove (`never_proven_after`), and that from any state a frozen end can be thawed or dropped
+within two steps, the far end's answer and its hearing of it (`clear_ends`): such a schedule
+exists. What it leaves out
 is said at its head.
 
 WHAT IS NOT MODELLED.
@@ -2117,7 +2118,8 @@ inductive Within : Nat → S → S → Prop
   | tail {n : Nat} {s t u : S} : Within n s t → Step t u → Within (n + 1) s u
 
 /-- **The clear can always end.** From any reachable state, a frozen end that has not dropped
-is thawed or dropped after at most two steps: the far end's answer, and its hearing of it. -/
+can be thawed or dropped within two steps: the far end's answer, and its hearing of it. Such
+a schedule exists; a network that delivers the two messages gives it. -/
 theorem clear_ends {s : S} (r : Reach s) (x : Bool) (hf : s.frozen x = true)
     (hd : s.dropped x = false) :
     ∃ t, Within 2 s t ∧ (t.frozen x = false ∨ t.dropped x = true) := by

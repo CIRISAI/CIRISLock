@@ -1,4 +1,4 @@
-//! CIRISLock, reference, version 10. Standard library only. No hash, no key exchange, no signature.
+//! CIRISLock, reference, version 11. Standard library only. No hash, no key exchange, no signature.
 //!
 //! Version 1 let a message choose where its authenticator key was read from (reports/ATTACK_REPORT_1.md).
 //! Version 2 fixed that and was broken again (reports/ATTACK_REPORT_2.md): its tag covered the ciphertext,
@@ -56,10 +56,19 @@
 //! are fixed for the pair and a round's name differs from every pad the pair has held; a writer
 //! saves before anything it made leaves; the print's bound counts every try; and a stamp's kind
 //! is read before its counter.
+//! A tenth review (reports/ATTACK_REPORT_10.md) broke what the page said of a first pad: a
+//! party that read every road but one and put its own share first on that one holds the pad
+//! the joining end takes, and no print shows it; the page had said only someone who filled
+//! every place could. It found that the print game's run counts 17 differences; that nothing
+//! said which joiner a stamp is tried on, how pads and ends are named, or that a checked stamp
+//! is saved for; that `Joiner::new` took any terms; and that a joiner is not stored. Version 11
+//! answers them: a first pad rests on no one party having seen or filled every road, and the
+//! argument below is stated for a changer that did not; `Joiner::new` refuses a length of zero
+//! or above MAX_PAD; and the page says the rest.
 //! Every attack the reference CAN refuse is a test below. Five cannot be refused by any code
 //! here and are conditions instead: random strings that are not random; a state loaded from an
 //! older save; a stored state that someone else can write; storage that keeps what was wiped;
-//! and a first pad whose every place was filled by someone else.
+//! and a first pad each of whose places someone else filled or saw.
 //!
 //! Operations: `split`, `Joiner::{new, growth, add, take, take_stamped}`, `pads`,
 //! `SendPad::{confirm, seal, stamp, split_round, close, save, load}`,
@@ -96,7 +105,10 @@
 //! back. This holds whatever the forger's computing.
 //!
 //! WHY TWO PADS THAT DIFFER HAVE DIFFERENT PRINTS. Whoever changes a share on its road adds a
-//! difference of its own choosing to the far end's pad, by XOR, without seeing the pad. The
+//! difference of its own choosing to the far end's pad, by XOR, without seeing the pad. One that
+//! puts its own share first on a road adds the difference between its share and the true one,
+//! and if it saw or filled every other place it holds the pad the joining end took: no print
+//! refuses that, and it is a condition, not a case of this argument (README, condition 5). The
 //! print is made so that XOR is its arithmetic: in the field of 2^128 elements addition IS XOR.
 //! The pad's first 32 bytes are two field elements K and W, used for the print and for nothing
 //! else. All the rest of the pad, used or not, is cut into 16-byte blocks D_1..D_b (a short
@@ -114,8 +126,8 @@
 //! how the first went, because an end that confirmed begins to seal and that shows. The
 //! reference gives it more: a try whose tag fails is refused, counted, and decides nothing,
 //! and the end waits for the next. HOW MANY TRIES is answered below.
-//!   WHAT THE CHANGER HAS. It has not seen the pad: the shares it saw are fewer than all, and
-//! say nothing. Before it names anything it sees the sealed prints of both ends, each as often
+//!   WHAT THE CHANGER HAS. It has not seen the pad: some place's share it neither saw nor
+//! filled, so the shares it saw say nothing. Before it names anything it sees the sealed prints of both ends, each as often
 //! as it was sent. A sealed print is a print plus 16 mask bytes used for nothing else, and a
 //! tag over the print under a key slot used for nothing else. For any K but zero, as W runs
 //! over every value so does p, whatever the rest of the pad: so K, p and the rest of the pad
@@ -253,7 +265,8 @@ pub enum Refusal {
     Unconfirmed,
     /// not every share has arrived yet
     NotReady,
-    /// a stored state whose check fails: stored in pieces, or damaged
+    /// a stored state whose check fails: stored in pieces, or damaged where no length it is
+    /// read by was hit (damage to such a length is `Malformed`, refused as well)
     Damaged,
     /// a first pad is taken with `take`; a growth round's pad only with its stamp
     WrongTake,
@@ -325,8 +338,11 @@ pub struct Joiner { pad_id: u64, n: u16, len: usize, held: Vec<Option<Vec<u8>>>,
 
 impl Joiner {
     /// A joiner for a FIRST pad: nothing stands behind it but its roads, and `take` gives it.
+    /// It takes any count from 2 and any length from 1 to MAX_PAD (the link joins 32 bytes
+    /// with it), and holds only the shares that arrive; the layer above bounds what it is
+    /// offered. A joiner is not stored: after a stop the caller adds again the shares it kept.
     pub fn new(pad_id: u64, n: u16, len: usize) -> Result<Self, Refusal> {
-        if n < 2 { return Err(Refusal::Malformed); }
+        if n < 2 || len == 0 || len > MAX_PAD { return Err(Refusal::Malformed); }
         Ok(Joiner { pad_id, n, len, held: vec![None; n as usize], poisoned: false, growth: false })
     }
     /// A joiner for a GROWTH round, under a pad already held: for the end that did NOT make
@@ -692,8 +708,9 @@ impl RecvPad {
     pub fn confirmed(&self) -> bool { self.confirmed }
     pub fn fails(&self) -> u32 { self.fails }
 
-    /// The whole state, to be stored durably and in one piece after every accepted message,
-    /// BEFORE the message is acted on, and after every failure. Loading an older state lets old
+    /// The whole state, to be stored durably and in one piece after every accepted message and
+    /// every stamp that checks (`check`, `Joiner::take_stamped`), BEFORE either is acted on, and
+    /// after every failure. Loading an older state lets old
     /// messages open again and resets the failure budget. What this returns is the pad: it is
     /// the caller's to keep secret and to wipe.
     pub fn save(&self) -> Vec<u8> {
@@ -2124,5 +2141,60 @@ mod review9 {
         assert_eq!(lagging.next_i, 2);
         assert!(spent(&lagging.keys[2 * KEY..3 * KEY]) && spent(&lagging.keys[3 * KEY..4 * KEY]));
         assert_eq!(lagging.open(&a_s.seal(&a_r, b"four").unwrap()).unwrap(), b"four");
+    }
+}
+
+#[cfg(test)]
+mod review10 {
+    //! The tenth review's tests (reports/ATTACK_REPORT_10.md, reports/attack10_tests.rs), kept.
+    use super::*;
+    fn stream(seed: u64, n: usize) -> Vec<u8> {
+        let mut x = seed; (0..n).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) as u8 }).collect()
+    }
+    /// A party that read every road but one and put its own share first on that one holds the
+    /// pad the joining end takes, and no print shows it: README condition 5, which no code here
+    /// can refuse.
+    #[test]
+    fn review10_one_road_filled_and_the_rest_watched_is_the_far_end_of_a_first_pad() {
+        let len = 4096;
+        let truth = stream(300, len);
+        let sh = split(9, &truth, &[stream(301, len), stream(302, len)]).unwrap();
+        let (seen1, seen2) = (sh[1].clone(), sh[2].clone());
+        let mine = Share { pad_id: 9, index: 0, n: 3, bytes: stream(303, len) };
+        let mut j = Joiner::new(9, 3, len).unwrap();
+        j.add(0, &mine).unwrap();
+        j.add(1, &sh[1]).unwrap();
+        j.add(2, &sh[2]).unwrap();
+        let at_b = j.take().unwrap();
+        assert_eq!(j.add(0, &sh[0]), Err(Refusal::Conflict));
+        let known: Vec<u8> = (0..len).map(|x| mine.bytes[x] ^ seen1.bytes[x] ^ seen2.bytes[x]).collect();
+        assert_eq!(known, at_b);
+        assert_ne!(at_b, truth);
+        let (mut a_s, mut a_r) = pads(9, Role::A, truth).unwrap();
+        let (mut b_s, mut b_r) = pads(9, Role::B, at_b).unwrap();
+        let (mut m_s, mut m_r) = pads(9, Role::A, known).unwrap();
+        let (ca, cb, cm) = (a_s.confirm().unwrap(), b_s.confirm().unwrap(), m_s.confirm().unwrap());
+        assert_eq!(b_r.open(&ca), Err(Refusal::Forged));
+        assert_eq!(b_r.open(&cm), Ok(vec![]));
+        assert_eq!(m_r.open(&cb), Ok(vec![]));
+        let to_a = b_s.seal(&b_r, b"for A only").unwrap();
+        assert_eq!(m_r.open(&to_a).unwrap(), b"for A only");
+        let from_a = m_s.seal(&m_r, b"from A: trust device 9").unwrap();
+        assert_eq!(b_r.open(&from_a).unwrap(), b"from A: trust device 9");
+        assert_eq!(a_r.open(&cb), Err(Refusal::Forged));
+        assert!(!a_r.confirmed());
+        assert_eq!(a_s.seal(&a_r, b"x"), Err(Refusal::Unconfirmed));
+    }
+    /// Damage to a length a state is read by is `Malformed`, and refused; a first pad's joiner
+    /// refuses a length of zero or above the cap (version 10 took any).
+    #[test]
+    fn review10_damage_to_a_length_is_malformed_and_a_first_joiner_takes_only_pad_lengths() {
+        let s = pads(77, Role::A, vec![7u8; 4096]).unwrap().0.save();
+        let mut st = s.clone(); st[26 + TAG + 3] ^= 0x10;
+        assert_eq!(SendPad::load(&st).err(), Some(Refusal::Malformed));
+        assert_eq!(Joiner::new(1, u16::MAX, 1 << 40).err(), Some(Refusal::Malformed));
+        assert_eq!(Joiner::new(1, 2, 0).err(), Some(Refusal::Malformed));
+        assert!(Joiner::new(1, 2, MAX_PAD).is_ok() && Joiner::new(1, 2, 32).is_ok());
+        assert!(Joiner::growth(1, u16::MAX, 1 << 40).is_err());
     }
 }

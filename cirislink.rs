@@ -326,7 +326,8 @@ impl Drop for Secret { fn drop(&mut self) { wipe(&mut self.value); if let Some(r
 /// the responder's; and each proof is over both. So while either end waits in a half, the far
 /// end has no proof of its making that any other half accepts, and cannot have moved since it
 /// made the proof this half is waiting for. Dropping an offer gives the attempt up for good:
-/// its fresh bytes are never used again.
+/// its fresh bytes are never used again. (lean/Link.lean, third part: with halves opened at
+/// different times, two ends with no half open are a pair its simpler model reaches.)
 pub struct Offer<'a> { s: &'a mut Secret, kind: u8, fresh: Vec<u8> }
 
 /// One try at a session, with both ends' fresh bytes in it. It borrows its secret, so one secret
@@ -622,7 +623,7 @@ impl RoundJoin {
     /// report's order.
     pub fn add(&mut self, road: u16, s: &lock::Share) -> Result<(), Refusal> {
         if s.index != road { return Err(Refusal::WrongRoad); }
-        self.j.add(s).map_err(|e| if e == lock::Refusal::Conflict { Refusal::Conflict } else { Refusal::Malformed })
+        self.j.add(road, s).map_err(|e| match e { lock::Refusal::Conflict => Refusal::Conflict, lock::Refusal::WrongRoad => Refusal::WrongRoad, _ => Refusal::Malformed })
     }
     /// The round's value, once every road has given its share. The context is made here, from
     /// this joiner's round and the report: a report with another number of roads is refused.

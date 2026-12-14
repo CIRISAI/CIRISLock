@@ -4,10 +4,11 @@
 Nothing in this note has been run. The design of the first cut is locked:
 [`design/FSD-009_HARDENED_LINK.md`](design/FSD-009_HARDENED_LINK.md). It is not built.*
 
-*The file in `design/` is CIRISVerify's FSD-009 as it stood at the lock, 14 December 2026, byte
-for byte: SHA-256 `a1005509b847281d4e8aa39e509c9946a848d46d8d6097fbdff8f93f76170a17`. It is
-changed in CIRISVerify and copied here with its new digest. It was written against link
-version 9 (`history/cirislink_v9.rs`); link version 10 changes no code of the session part.*
+*The file in `design/` is CIRISVerify's FSD-009 as re-cut on 14 December 2026, the day it was
+locked, byte for byte: SHA-256 `11380209f1e753b40fde4d6f00ef1a9b12dc6602a195fc1f3fd529b41b575435`.
+It is changed in CIRISVerify and copied here with its new digest. It is pinned to link version 10
+(`cirislink.rs` SHA-256 `88ef530eee83d589b4afb9d939de55a76a6d38655c3685d7ace5d2284b7a2b75`); the
+session part's code is the same as at link version 9.*
 
 ## The rule of the division
 
@@ -48,7 +49,7 @@ today. "Not written" is work.
 |---|---|---|
 | Which device a name is, and the route in force to it | key records, and the device's signed transport destinations | in the kernel (`route::in_force`, with the key's end) |
 | Who owns a device | owner bindings | in the kernel (`seat::live_owner`) |
-| Whether more than one device answers to one name | a name's occurrences | to be put to the kernel; FSD-009 assumes one name, one device |
+| Which first key a device's signing key descends from by concluded rotations: the name a stored secret is kept under | the key's rotation records | not written; the name itself the handshake carries, so no row is read to find a stored secret (FSD-009 section 5.7) |
 | Which pairs of a room should hold a secret | the room's seats at a head | the members are in the kernel (`seat::members_at`); the reading for pairs is not written |
 | Which devices may relay a road | the relay's route in force, its live owner, its own yes to carrying | the parts are in the kernel; the answer is not written |
 | Whether the roads of a round are exclusive | the three lines above for every relay, with this end's own hops as it gives them | `exclusive(report)` in `cirislink.rs` states the predicate over a report; the kernel's answer is not written |
@@ -148,8 +149,9 @@ between them (FSD-009). It has no round, no clear and no pad, and it writes no r
    session part, the binding to the transit handshake, the stored slot. Nothing in them reads a
    row.
 2. **The kernel (CIRISKernel).** The answers above that are not written. For the first cut, one
-   question only: whether more than one device answers to one name, which decides what a slot
-   is named by. The rest is for rounds over roads, and can be written while step 1 is built.
+   reading only: the first key a signing key descends from, so that a reader MAY refuse a session
+   whose rows do not show that descent. Verify reads no row and does not wait on it. The rest is
+   for rounds over roads, and can be written while step 1 is built.
 3. **The transport (CIRISEdge).** It carries the frames FSD-009 names (its section 7), and asks
    the kernel for every answer above. It writes no such rule of its own.
 4. **The record.** No part in the first cut. For rounds, it carries the clear's messages.

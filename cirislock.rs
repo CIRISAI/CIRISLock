@@ -1,4 +1,4 @@
-//! CIRISLock, reference, version 15. Standard library only. No hash, no key exchange, no signature.
+//! CIRISLock, reference, version 16. Standard library only. No hash, no key exchange, no signature.
 //!
 //! Version 1 let a message choose where its authenticator key was read from (reports/ATTACK_REPORT_1.md).
 //! Version 2 fixed that and was broken again (reports/ATTACK_REPORT_2.md): its tag covered the ciphertext,
@@ -87,6 +87,8 @@
 //! a pad's name and direction do not tell two peers' pads apart, and that a closed sender
 //! handed another pad's receiver answered `NotForThisPad`. Version 15 binds a stored state to
 //! its pair by the state's own check (`save_for`, `load_for`), and reads `closed` first.
+//! A fifteenth read (reports/ATTACK_REPORT_15.md), by another maker's model, declined to
+//! attack and found one wrong figure in a comment here. Version 16 corrects it; no code changed.
 //! Every attack the reference CAN refuse is a test below. Some cannot be refused by any code
 //! here and are conditions instead: random strings that are not random; a state loaded from an
 //! older save; a stored state that someone else can read or write; storage that keeps what was
@@ -216,7 +218,7 @@
 //! may see that it closed, and at which try. Every other answer an end gives (`Replayed`,
 //! `Malformed`, `NotForThisPad`) is fixed by the header and by counters the changer knows.
 //! (`pads` refuses a pad either half of whose print reduces to zero, `Unfit`: about one pad in
-//! 2^60. The argument takes the print as uniform, and that moves it by less than 2^-59.)
+//! 2^59. The argument takes the print as uniform, and that moves it by less than 2^-59.)
 //! Let n be the most tries one end is given: MAX_FAILS refused, the last of which closes it,
 //! one opened, and one more for each stop before a refusal or a close was stored. So
 //! n = MAX_FAILS + 1 + s, for s such stops at either end. Let c be the number of those stops

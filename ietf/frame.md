@@ -86,8 +86,9 @@ statements between devices. A second function, over the rows a node
 holds, decides what those statements mean. The lock and the link are
 meant to keep what travels between two devices secret, and neither
 signs anything a third party can check. Signatures are the record's.
-CIRISLock is not yet joined to the other two, and this document can be
-read without them.
+The link is built into one implementation's session handshake, and no
+transport calls it yet. The lock is not joined to the other two. This
+document can be read without them.
 
 The text of {{lock}} and {{link}} is the text of the design's two
 pages, `README.md` and `LINK.md` of the repository named above, at lock

@@ -2,7 +2,7 @@
 
 *A design note. Each part named here belongs to its own repository and is changed only there.
 Nothing in this note has been run. The design of the first cut is locked:
-[`design/FSD-009_HARDENED_LINK.md`](design/FSD-009_HARDENED_LINK.md). It is built and not yet released.*
+[`design/FSD-009_HARDENED_LINK.md`](design/FSD-009_HARDENED_LINK.md). It is built and released in CIRISVerify 24.1.0, and no transport calls it yet.*
 
 *The file in `design/` is CIRISVerify's FSD-009 as re-cut on 14 December 2026, the day it was
 locked, byte for byte: SHA-256 `11380209f1e753b40fde4d6f00ef1a9b12dc6602a195fc1f3fd529b41b575435`.
@@ -163,8 +163,8 @@ between them (FSD-009). It has no round, no clear and no pad, and it writes no r
 |---|---|---|
 | the lock's operations | this repository | reference, version 16; not hardened software |
 | the link's operations | this repository | reference, version 13 (page, version 14); not hardened software |
-| the traded secret in every transit session, and its stored slot | CIRISVerify | design locked (FSD-009); built, not yet released |
-| the frames of FSD-009, and no session without the link where a slot exists | CIRISEdge | not started |
+| the traded secret in every transit session, and its stored slot | CIRISVerify | design locked (FSD-009); built and released (24.1.0) |
+| the frames of FSD-009, and no session without the link where a slot exists | CIRISEdge | not started (CIRISEdge#1138) |
 | the kernel's answers marked "not written" above | CIRISKernel | the first key a signing key descends from is written; the rest not started |
 | rounds over roads: the forward a share rides, and each end's word for its own hops | CIRISEdge | not started |
 | the clear's messages carried as rows | the record | not started |

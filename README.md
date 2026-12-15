@@ -374,6 +374,36 @@ states are the new pad, and sends them again after a stop. While the round is in
 not send its print of the old pad again: a print is a message in its order, and would pass over
 the stamp.
 
+## The attackers
+
+The lock rests on no hard problem, so every attacker here may compute anything. What separates
+them is what they see and touch. The link's attackers are in `LINK.md`.
+
+- **A road watcher** reads some roads, never every road of a pad's making nor of any round behind
+  it, back to a pad traded at contact. It learns nothing of the pad: a share alone is uniform.
+- **A road filler** puts its own share on a road before the true one arrives. Short of every
+  place, the two ends then hold different pads, their prints differ, and nothing is sealed under
+  either. On a first pad, one that fills every place, or reads every road but one and fills that
+  one, is the far end (condition 5 below).
+- **An every-road attacker** saw or filled every road of a pad's making, or of any round behind
+  it back to contact. It holds the pad, and reads and speaks as either end. A later round over
+  roads does not shut it out. Only a pad traded at contact does.
+- **A road that delays or drops** deletes messages and voids rounds, and about 3 megabytes of bad
+  messages close a pad. It never leaves the two ends holding different pads.
+- **Whoever writes the road report** names the road each share came by, and the lock believes it.
+  Two roads that are one, a direct link the server quietly relays, two relays of one operator and
+  two paths through one network operator all look like separate roads. Against such roads that
+  party is an every-road attacker (condition 1 below).
+- **A copier, or a writer of a device's stored state,** holds or owns the pad, since the state is
+  the pad. A device restored from a backup reuses pad (condition 3 below).
+- **Inside a device** an attacker sees what that device sees, and nothing here is against it. The
+  references are not hardened against timing or other side channels.
+
+**Who can see every road is the open question of any deployment.** An observer of every link at
+both ends sees every road. Roads are separate only as far as the networking stack can show that no
+one operator, network or relay carries two of them. How it shows that is OWED to the stack, and is
+not yet built.
+
 ## What must be true, and what the lock cannot check
 
 1. **The roads really are different.** The lock is told which road a share came by, and takes

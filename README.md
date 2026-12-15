@@ -10,7 +10,7 @@ bytes were truly random; that each device's stored state stays its own to read a
 never goes back, so that no byte of pad is used twice; that spent pad is gone; and
 that the shares of a first pad came from the far end.**
 
-*Version 15, 14 December 2026. This design was broken twice by hostile reviews on the day it was
+*Version 16, 14 December 2026. This design was broken twice by hostile reviews on the day it was
 written. A third review found no break of the core and four faults, a fourth three, a fifth
 four. A sixth broke two things the fifth's answers had added. A seventh found no break and no
 fault, and two places where this page said more than was so. An eighth found no break and no
@@ -21,8 +21,9 @@ that one holds the pad the joining end takes. An eleventh found no break and no 
 places where this page said more than was so. A twelfth found no break, one fault and one
 place where this page said more than was so. A thirteenth broke what this page said of a
 growth round: whoever holds the pad that stamps a round can make the round itself. A fourteenth
-found no break and no fault, and three places where this page said more than was so. All
-fourteen reports are kept beside it.*
+found no break and no fault, and three places where this page said more than was so. A fifteenth
+read, the first by another maker's model, declined to attack and found three errors of wording.
+All fifteen reports are kept beside it. No attack has yet come from outside.*
 
 - *Version 1 let a message choose where its own authenticator key was read from. An attacker who
   knew one plaintext could forge (`reports/ATTACK_REPORT_1.md`, `history/cirislock_v1_broken.rs`).*
@@ -142,7 +143,9 @@ fourteen reports are kept beside it.*
   from or combined with. A stored state is bound to its pair by its own check (`save_for`,
   `load_for`), and a closed sender answers `Closed` whatever it is handed. The page says what
   closing a pad costs, counts stops in the forgery bound, and marks the combination's protocol
-  as owed. It has not yet been attacked.*
+  as owed. It was not attacked: the fifteenth reader, another maker's model, declined to, and
+  checked the page against the code instead, and found three errors of wording (`reports/ATTACK_REPORT_15.md`, `history/cirislock_v15.rs`).*
+- *Version 16 corrects the three. No code changed. It has not yet been attacked.*
 
 *Every attack the reference can refuse is a test in it. Some cannot be refused by any code here,
 and are conditions instead, set out under "What must be true": random strings that are not
@@ -220,7 +223,7 @@ Like the kernel, the lock is a function of what a node holds and of nothing else
 
 | | The constraint | How it is met | Status |
 |---|---|---|---|
-| 1 | **A part alone says nothing.** Hide any one share: the others have the same distribution whatever the secret, whatever the computing of whoever sees them. *Condition:* the `n - 1` random strings are uniform, independent and used once. | XOR with a fixed value is a bijection (the two-line proof is at the head of the reference). | PROVED (Shannon 1949). Machine-checked in Lean (`lean/Lock.lean`) for any number of shares over any finite commutative group, as a counting statement: with one share hidden, each view arises from exactly as many random choices under one secret as under any other (`view_count_eq`; `view_all_count_eq` for any one of all the shares, the last included). Under uniform random shares that is equal distributions. The Lean file defines no probability measure and is not tied to the Rust. RUN, exhaustive and through `split` itself: `n = 3`, every 1-byte secret, all 65,536 random choices, every pair of shares; `n = 2`, every secret (`a_part_alone_says_nothing`). Five planted leaks must be caught by the same detector, among them a split that redraws when two random strings are equal (`planted_leaks_are_caught`). |
+| 1 | **A part alone says nothing.** Hide any one share: the others have the same distribution whatever the secret, whatever the computing of whoever sees them. *Condition:* the `n - 1` random strings are uniform, independent and used once. | XOR with a fixed value is a bijection (the two-line proof is at the head of the reference). | PROVED (Shannon 1949). Machine-checked in Lean (`lean/Lock.lean`) for any number of shares over any finite commutative group, as a counting statement: with one share hidden, each view arises from exactly as many random choices under one secret as under any other (`view_count_eq`; `view_all_count_eq` for any one of all the shares, the last included). Under uniform random shares that is equal distributions. The Lean file defines no probability measure and is not tied to the Rust. RUN, exhaustive and through `split` itself: `n = 3`, every 1-byte secret, all 65,536 random choices, every pair of shares; `n = 2`, every secret (`a_part_alone_says_nothing`). Five planted leaks must be caught by the same detector, among them a split that changes one when two random strings are equal (`planted_leaks_are_caught`). |
 | 2 | **Any arrival order gives the same outcome.** | A share carries its pad, its place and the count. One share is held per place, taken only from the road of that place; the same share again changes nothing; no pad exists before the last share. | Monotone when no two shares conflict, so by the CALM theorem it needs no coordination. Two different shares for one place void the round in every order in which both arrive before the pad is taken; the round is run again. A share that arrives after the pad was taken voids nothing: if the first was the false one, the print shows it, unless whoever put it there saw or filled every other place, and then it holds the pad this end took (condition 5). RUN: four orders with repeats; a conflicting share in three orders (`any_arrival_order_gives_the_same_pad`); a true share that arrives too late (`review4_a_share_that_comes_after_the_pad_was_taken_voids_nothing_and_the_print_shows_it`); a share from another road than its place's, which is refused and spoils nothing (`review8_a_share_is_taken_only_from_its_own_road`). |
 | 3 | **A byte is used once, with nobody to ask.** | One writer per direction, when the two ends took different roles; counters that only grow; keys and masks in separate ranges fixed by the pad's length. | RUN: `a_byte_is_used_once_and_a_late_message_is_lost`, `the_layout_is_not_a_choice`, `save_and_load_carry_on`. *Condition:* both ends store their state durably and never load an older one (below). |
 | 4 | **What the reader accepts is what the writer sealed.** The tag covers the header and the plaintext. One forgery attempt succeeds with probability at most `((b + 3) / (2^61 - 1))^2`, where `b` is the larger number of 7-byte blocks of the forged and the genuine data. Messages are capped at 1 MiB, so one attempt is below `2^-87`. A receiver closes after 65,536 failures, and a stop before a failure was stored gives the forger that try again. So over the life of one direction of one pad the forger has `65,536 + s` tries, for `s` such stops, and with `s` below `2^15` the total is below `2^-71`, whatever the forger's computing. *Conditions:* the key slot is uniform, unknown to the forger and used once; the failure count is never rolled back but by such a stop. | Wegman and Carter (1981). The key slot is fixed by the message counter. The argument is written out at the head of the reference. | PROVED on paper for this construction, given its conditions; not machine-checked. RUN: every single-bit change refused; the reviews' forgery, crash, guessing, reflection and tampered-road attacks refused (`attack_*`). |
@@ -393,7 +396,7 @@ the stamp.
    states cut from it are stored. A pad cut twice gives two sets of counters, which seal two
    messages under one mask and one key slot
    (`review12_a_pad_name_cut_twice_seals_two_messages_under_one_mask`). The reference cannot detect a stale load. Two
-   devices must never share a pad.
+   devices must never load one end's state.
    - **A reader that stops between opening and saving opens that message again.** A reader that
      stops between a refusal and its save gets that failure back. Whoever can make a device
      restart at will gets one uncounted forgery attempt for each restart.
@@ -551,8 +554,9 @@ HMAC-SHA256 (`LINK.md`).
   no break (`reports/ATTACK_REPORT_11.md`), then one fault and no break
   (`reports/ATTACK_REPORT_12.md`), then one broken statement of what a growth round rests on
   (`reports/ATTACK_REPORT_13.md`), then three overstated claims and no break
-  (`reports/ATTACK_REPORT_14.md`). Version 15 has had a fifteenth review only if
-  `reports/ATTACK_REPORT_15.md` is present.
+  (`reports/ATTACK_REPORT_14.md`). A fifteenth read, from outside, declined to attack
+  (`reports/ATTACK_REPORT_15.md`). Version 16 has had a sixteenth review only if
+  `reports/ATTACK_REPORT_16.md` is present.
 - A specified combination of a strong pad with a weak one. OWED: how two ends agree which strong
   bytes a combination takes, and where the unspent strong bytes and their place are kept.
 - Stated in Lean beyond constraint 1. OWED: the forgery bound of constraint 4, the print bound of constraint 5, and a link between

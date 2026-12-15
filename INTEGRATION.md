@@ -2,7 +2,7 @@
 
 *A design note. Each part named here belongs to its own repository and is changed only there.
 Nothing in this note has been run. The design of the first cut is locked:
-[`design/FSD-009_HARDENED_LINK.md`](design/FSD-009_HARDENED_LINK.md). It is not built.*
+[`design/FSD-009_HARDENED_LINK.md`](design/FSD-009_HARDENED_LINK.md). It is built and not yet released.*
 
 *The file in `design/` is CIRISVerify's FSD-009 as re-cut on 14 December 2026, the day it was
 locked, byte for byte: SHA-256 `11380209f1e753b40fde4d6f00ef1a9b12dc6602a195fc1f3fd529b41b575435`.
@@ -49,7 +49,7 @@ today. "Not written" is work.
 |---|---|---|
 | Which device a name is, and the route in force to it | key records, and the device's signed transport destinations | in the kernel (`route::in_force`, with the key's end) |
 | Who owns a device | owner bindings | in the kernel (`seat::live_owner`) |
-| Which first key a device's signing key descends from by concluded rotations: the name a stored secret is kept under | the key's rotation records | not written; the name itself the handshake carries, so no row is read to find a stored secret (FSD-009 section 5.7) |
+| Which first key a device's signing key descends from by concluded rotations: the name a stored secret is kept under | the key's rotation records | in the kernel (`key_end::first_key`); the name itself the handshake carries, so no row is read to find a stored secret (FSD-009 section 5.7) |
 | Which pairs of a room should hold a secret | the room's seats at a head | the members are in the kernel (`seat::members_at`); the reading for pairs is not written |
 | Which devices may relay a road | the relay's route in force, its live owner, its own yes to carrying | the parts are in the kernel; the answer is not written |
 | Whether the roads of a round are exclusive | the three lines above for every relay, with this end's own hops as it gives them | `exclusive(report)` in `cirislink.rs` states the predicate over a report; the kernel's answer is not written |
@@ -163,9 +163,9 @@ between them (FSD-009). It has no round, no clear and no pad, and it writes no r
 |---|---|---|
 | the lock's operations | this repository | reference, version 16; not hardened software |
 | the link's operations | this repository | reference, version 13 (page, version 14); not hardened software |
-| the traded secret in every transit session, and its stored slot | CIRISVerify | design locked (FSD-009); not built |
+| the traded secret in every transit session, and its stored slot | CIRISVerify | design locked (FSD-009); built, not yet released |
 | the frames of FSD-009, and no session without the link where a slot exists | CIRISEdge | not started |
-| the kernel's answers marked "not written" above | CIRISKernel | not started |
+| the kernel's answers marked "not written" above | CIRISKernel | the first key a signing key descends from is written; the rest not started |
 | rounds over roads: the forward a share rides, and each end's word for its own hops | CIRISEdge | not started |
 | the clear's messages carried as rows | the record | not started |
 | pads opened and closed from settled membership rows | the node that runs the kernel | not started |

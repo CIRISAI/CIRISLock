@@ -79,7 +79,7 @@ Copyright Notice
 Table of Contents
 
    1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   3
-     1.1.  Status of the Design  . . . . . . . . . . . . . . . . . .   3
+     1.1.  Status of the Design  . . . . . . . . . . . . . . . . . .   4
      1.2.  Conventions . . . . . . . . . . . . . . . . . . . . . . .   4
    2.  The Lock  . . . . . . . . . . . . . . . . . . . . . . . . . .   4
      2.1.  The whole of it . . . . . . . . . . . . . . . . . . . . .   4
@@ -88,24 +88,24 @@ Table of Contents
      2.4.  What must be true, and what the lock cannot check . . . .  13
      2.5.  What the lock makes plain, because nothing else is in the
            way . . . . . . . . . . . . . . . . . . . . . . . . . . .  16
-     2.6.  As one function of the networking stack . . . . . . . . .  17
+     2.6.  As one function of the networking stack . . . . . . . . .  18
      2.7.  What it is not yet  . . . . . . . . . . . . . . . . . . .  18
-   3.  The Link  . . . . . . . . . . . . . . . . . . . . . . . . . .  18
+   3.  The Link  . . . . . . . . . . . . . . . . . . . . . . . . . .  19
      3.1.  The attackers . . . . . . . . . . . . . . . . . . . . . .  19
      3.2.  The four assumptions  . . . . . . . . . . . . . . . . . .  19
-     3.3.  The whole of the link . . . . . . . . . . . . . . . . . .  20
-     3.4.  The clear . . . . . . . . . . . . . . . . . . . . . . . .  25
+     3.3.  The whole of the link . . . . . . . . . . . . . . . . . .  21
+     3.4.  The clear . . . . . . . . . . . . . . . . . . . . . . . .  26
      3.5.  The bytes . . . . . . . . . . . . . . . . . . . . . . . .  28
      3.6.  The function of the link  . . . . . . . . . . . . . . . .  29
      3.7.  What must be true, and what this part cannot check  . . .  34
      3.8.  What this part makes plain  . . . . . . . . . . . . . . .  38
-     3.9.  What the Lean model leaves out  . . . . . . . . . . . . .  40
-   4.  Security Considerations . . . . . . . . . . . . . . . . . . .  42
+     3.9.  What the Lean model leaves out  . . . . . . . . . . . . .  41
+   4.  Security Considerations . . . . . . . . . . . . . . . . . . .  43
    5.  IANA Considerations . . . . . . . . . . . . . . . . . . . . .  43
-   6.  Normative References  . . . . . . . . . . . . . . . . . . . .  43
-   Appendix A.  Prior Work on the Lock . . . . . . . . . . . . . . .  43
-   Appendix B.  Prior Work on the Link . . . . . . . . . . . . . . .  44
-   Acknowledgments . . . . . . . . . . . . . . . . . . . . . . . . .  44
+   6.  References  . . . . . . . . . . . . . . . . . . . . . . . . .  43
+     6.1.  Normative References  . . . . . . . . . . . . . . . . . .  43
+     6.2.  Informative References  . . . . . . . . . . . . . . . . .  44
+   Appendix A.  Prior Work on the Lock . . . . . . . . . . . . . . .  44
 
 
 
@@ -114,7 +114,9 @@ Moore                     Expires 17 June 2027                  [Page 2]
 Internet-Draft                  CIRISLock                  December 2026
 
 
-   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  44
+   Appendix B.  Prior Work on the Link . . . . . . . . . . . . . . .  45
+   Acknowledgments . . . . . . . . . . . . . . . . . . . . . . . . .  45
+   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  45
 
 1.  Introduction
 
@@ -147,6 +149,27 @@ Internet-Draft                  CIRISLock                  December 2026
    cryptography does for strangers: both need two devices that have met,
    or roads that no one party saw all of.
 
+   CIRISLock is one of three parts, each stated as one function.  The
+   record is the CIRIS Epistemic Grammar (CEG)
+   [I-D.moore-scitt-ciris-ceg]: signed rows that carry a group's
+   statements between devices.  A second function, over the rows a node
+   holds, decides what those statements mean.  The lock and the link are
+   meant to keep what travels between two devices secret, and neither
+   signs anything a third party can check.  Signatures are the record's.
+   The link is built into one implementation's session handshake, and no
+   transport calls it yet.  The lock is not joined to the other two.
+   This document can be read without them.
+
+
+
+
+
+
+Moore                     Expires 17 June 2027                  [Page 3]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    The text of Section 2 and Section 3 is the text of the design's two
    pages, README.md and LINK.md of the repository named above, at lock
    version 16 and link version 14.  Names in code font that end in .rs,
@@ -162,14 +185,6 @@ Internet-Draft                  CIRISLock                  December 2026
    The design has been read many times by reviewers given only the
    pages, the references and the models, and asked to break them.
    Several versions were broken, and each report is kept in the
-
-
-
-Moore                     Expires 17 June 2027                  [Page 3]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    repository beside the version that answered it.  Every such read was
    commissioned for the design.  One reader from another maker declined
    to attack and checked the pages against the code instead.  No attack
@@ -203,6 +218,14 @@ Internet-Draft                  CIRISLock                  December 2026
 
    Operation: Joiner::new, Joiner::growth, Joiner::add(road, share)
 
+
+
+
+Moore                     Expires 17 June 2027                  [Page 4]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    What it does: holds one share per place, and takes it only from the
    road of that place: a share that arrives by another road is refused
    and changes nothing.  Two different shares for one place void the
@@ -218,13 +241,6 @@ Internet-Draft                  CIRISLock                  December 2026
    What it does: cuts a joined pad (1,056 bytes to 1 GiB) into parts
    that never overlap, as a function of its length alone, and computes
    the pad's *print*
-
-
-
-Moore                     Expires 17 June 2027                  [Page 4]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    What it costs: the first 32 bytes, for the print
 
@@ -259,6 +275,13 @@ Internet-Draft                  CIRISLock                  December 2026
    kind of its own: check refuses it, and no other call makes one.  A
    round's name ends in its maker's role, and any other name is refused
 
+
+
+Moore                     Expires 17 June 2027                  [Page 5]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    What it costs: one key slot, no mask, and what split costs
 
    Operation: RecvPad::open, RecvPad::check
@@ -274,13 +297,6 @@ Internet-Draft                  CIRISLock                  December 2026
    What it does: the whole state of a pad, for durable storage.  It ends
    with a check against accidents; load refuses a state whose check
    fails
-
-
-
-Moore                     Expires 17 June 2027                  [Page 5]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    What it costs: nothing
 
@@ -314,6 +330,14 @@ Internet-Draft                  CIRISLock                  December 2026
    group, as a counting statement: with one share hidden, each view
    arises from exactly as many random choices under one secret as under
    any other (view_count_eq; view_all_count_eq for any one of all the
+
+
+
+Moore                     Expires 17 June 2027                  [Page 6]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    shares, the last included).  Under uniform random shares that is
    equal distributions.  The Lean file defines no probability measure
    and is not tied to the Rust.  RUN, exhaustive and through split
@@ -329,14 +353,6 @@ Internet-Draft                  CIRISLock                  December 2026
    share is held per place, taken only from the road of that place; the
    same share again changes nothing; no pad exists before the last
    share.
-
-
-
-
-Moore                     Expires 17 June 2027                  [Page 6]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    Status: Monotone when no two shares conflict, so by the CALM theorem
    it needs no coordination.  Two different shares for one place void
@@ -370,6 +386,14 @@ Internet-Draft                  CIRISLock                  December 2026
        below 2^-87.  A receiver closes after 65,536 failures, and a stop
        before a failure was stored gives the forger that try again.  So
        over the life of one direction of one pad the forger has 65,536 +
+
+
+
+Moore                     Expires 17 June 2027                  [Page 7]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
        s tries, for s such stops, and with s below 2^15 the total is
        below 2^-71, whatever the forger's computing. _Conditions:_ the
        key slot is uniform, unknown to the forger and used once; the
@@ -386,13 +410,6 @@ Internet-Draft                  CIRISLock                  December 2026
 
    1.  *A receiver opens nothing, and its own end seals nothing, until
        it holds an authentic print equal to its own.*
-
-
-
-Moore                     Expires 17 June 2027                  [Page 7]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    How it is met: Each pad has a print: 16 bytes made from every bit of
    the pad, used or not, under the pad's first 32 bytes, which are used
@@ -425,6 +442,14 @@ Internet-Draft                  CIRISLock                  December 2026
    the print; the mask bytes and the key slot of each sealed print are
    used for nothing else.  The argument is written out at the head of
    the reference.  It takes the changer at its strongest: it may give an
+
+
+
+Moore                     Expires 17 June 2027                  [Page 8]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    end any header and any body, each try that decides is counted as
    opened, and it may choose the difference after seeing a print the
    maker of the pad sent early.  It rests on the masks and key slots
@@ -442,14 +467,6 @@ Internet-Draft                  CIRISLock                  December 2026
    one-try game for 263 differences, which the changer wins every time
    if it is given the masks
    (review7_the_print_argument_counted_on_a_small_field);
-
-
-
-Moore                     Expires 17 June 2027                  [Page 8]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    attack_one_tampered_road_is_refused, nothing_before_confirmation,
    a_closed_or_poisoned_receiver_keeps_no_pad,
    review4_pads_that_differ_in_any_bit_have_different_prints (every
@@ -481,6 +498,14 @@ Internet-Draft                  CIRISLock                  December 2026
    where the unspent strong bytes and their place are kept, is OWED.
    What any such combination keeps is stated here.  Its weak bytes are
    those of a stamped round, never a first pad's, so that one share
+
+
+
+Moore                     Expires 17 June 2027                  [Page 9]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    spoiled on one road spends no strong byte.  The two are of one
    length, combined byte for byte from the start of each, and the result
    is a new pad with a name of its own, given by the end that proposes
@@ -498,14 +523,6 @@ Internet-Draft                  CIRISLock                  December 2026
    contact.  A growth round's stamp refuses a filled road only against a
    filler that does not hold the pad that stamps it.  Whoever holds that
    pad can make the round itself, filling every road with shares of its
-
-
-
-Moore                     Expires 17 June 2027                  [Page 9]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    own, and the far end takes them as the maker's (review13_a_holder_of_
    the_stamping_pad_fills_every_road_of_a_later_round).  So a pad
    someone else holds stays theirs through every round grown from it,
@@ -537,6 +554,14 @@ Internet-Draft                  CIRISLock                  December 2026
    sends share i by road i, in any order, and the stamp after them.  The
    end that stamps a round therefore holds the round's pad before any
    share leaves, and takes nothing from a road.  The other end holds a
+
+
+
+Moore                     Expires 17 June 2027                 [Page 10]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    growth joiner, and that joiner gives the new pad only if the round's
    stamp checks against the shares it holds (take_stamped), when every
    share has arrived.  What the stamp covers is every share, which is
@@ -551,16 +576,6 @@ Internet-Draft                  CIRISLock                  December 2026
    them when the stamp checks.  A growth joiner takes only terms a round
    can have: a pad of at least 1,056 bytes, and shares that are together
    within what one stamp covers.
-
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 10]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    *A round's name ends in its maker's role.* Its lowest bit is 0 when A
    makes the round and 1 when B does. split_round refuses any other
@@ -595,6 +610,14 @@ Internet-Draft                  CIRISLock                  December 2026
    arrived, and on the other joiners of that name only if it fails.  A
    stamp whose terms match no joiner the end holds is kept until shares
    of those terms arrive or the round is given up: it is tried on
+
+
+
+Moore                     Expires 17 June 2027                 [Page 11]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    nothing, and nothing is counted.  How a share and a round's terms are
    written on a road is the layer above's: the reference holds them as
    fields.  A stamp tried on a full joiner of its own count times length
@@ -610,14 +633,6 @@ Internet-Draft                  CIRISLock                  December 2026
    A share that names a place other than its road's is refused where it
    arrives and changes nothing.  A share that was altered on its own
    road voids the round, and so does a share someone else put on that
-
-
-
-Moore                     Expires 17 June 2027                 [Page 11]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    road, or two shares swapped by someone who holds both roads; a stamp
    tried against such shares is one of the old pad's counted failures.
    What the stamp says of itself is checked before the shares are looked
@@ -649,6 +664,16 @@ Internet-Draft                  CIRISLock                  December 2026
    pad of whatever arrived in a peer's name would give that peer's place
    to whoever filled every road.
 
+
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 12]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    *The stamp is a message in its sender's order.* A receiver that opens
    a later message from that sender before every share has arrived finds
    the stamp late, and the round is lost and run again (review6_a_
@@ -665,14 +690,6 @@ Internet-Draft                  CIRISLock                  December 2026
    sends them again after a stop.  While the round is in flight it does
    not send its print of the old pad again: a print is a message in its
    order, and would pass over the stamp.
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 12]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
 2.4.  What must be true, and what the lock cannot check
 
@@ -705,6 +722,14 @@ Internet-Draft                  CIRISLock                  December 2026
        whole state (save) before anything it made leaves: its print, a
        sealed message, a stamp, or a round's shares and stamp.  Each
        spent a key slot.  A reader saves after a message opens or a
+
+
+
+Moore                     Expires 17 June 2027                 [Page 13]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
        stamp checks (check, take_stamped), BEFORE it acts on either, and
        after every refusal.  Neither ever loads a state older than the
        newest it stored.  A round's pad is stored with the states that
@@ -722,13 +747,6 @@ Internet-Draft                  CIRISLock                  December 2026
        pad_name_cut_twice_seals_two_messages_under_one_mask).  The
        reference cannot detect a stale load.  Two devices must never
        load one end's state.
-
-
-
-Moore                     Expires 17 June 2027                 [Page 13]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
        *  *A reader that stops between opening and saving opens that
           message again.* A reader that stops between a refusal and its
@@ -760,6 +778,14 @@ Internet-Draft                  CIRISLock                  December 2026
           then finished in that direction and a new one is made.  Write
           the new state beside the old and rename it.
 
+
+
+
+Moore                     Expires 17 June 2027                 [Page 14]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
        *  *The saved state is the pad, and whoever can write it owns the
           pad.* It must be kept as secret as the pad and out of anyone
           else's reach to write.  The check is no defence against a
@@ -778,14 +804,6 @@ Internet-Draft                  CIRISLock                  December 2026
        *  *Saving costs the size of the state.* The state is half the
           pad, and it is saved after every message and every refusal.
           At the 1 GiB cap that is about 512 MiB a save, and the 65,536
-
-
-
-Moore                     Expires 17 June 2027                 [Page 14]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
           bad messages that close a pad would force about 32 TiB of
           writes.  Keeping the counters in a small record of their own
           is OWED.  Until then a pad should be small.
@@ -816,6 +834,14 @@ Internet-Draft                  CIRISLock                  December 2026
        first).  The reference does not overwrite copies on the stack.
        Five things are the caller's to wipe: what save returns, which is
        the pad; the plaintext open returns; the pad take and
+
+
+
+Moore                     Expires 17 June 2027                 [Page 15]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
        take_stamped return, until pads has consumed it; the shares split
        and split_round return, which together are the pad, once they are
        sent; and the shares a receiving end got off its roads, once the
@@ -834,14 +860,6 @@ Internet-Draft                  CIRISLock                  December 2026
        it first.  A party that, for every place, read the share on its
        road or filled it holds the pad that is then taken, and can be
        its far end: one that reads no road and fills every place
-
-
-
-Moore                     Expires 17 June 2027                 [Page 15]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
        (review5_a_first_pad_is_made_with_whoever_filled_every_place),
        and one that reads every road but one and fills that one
        (review10_one_road_filled_and_the_rest_watched_is_the_far_end_of_
@@ -868,6 +886,18 @@ Internet-Draft                  CIRISLock                  December 2026
       that moment, can be the far end, or stand in the middle (condition
       5).
 
+
+
+
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 16]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    *  *There is no signature anyone can check.* A sealed message proves
       its origin to the one party who shares the pad.  For something a
       whole group must be able to check, the lock offers only a count of
@@ -890,14 +920,6 @@ Internet-Draft                  CIRISLock                  December 2026
       what a tag reveals is not exactly nothing: it is bounded by about
       2^-60, to whoever has not seen its key slot.  Whoever holds the
       pad that stamps a round has: the stamp, with the shares it saw,
-
-
-
-Moore                     Expires 17 June 2027                 [Page 16]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
       then gives it two equations in the shares it did not see, and it
       can tell which pad the round made
       (review13_a_stamp_under_a_held_pad_tells_which_pad_a_round_made).
@@ -923,6 +945,15 @@ Internet-Draft                  CIRISLock                  December 2026
       tamperer that saw every other road of a first pad holds the pad
       the joining end took (condition 5).
 
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 17]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    *  *Anyone who can deliver one packet can prevent a FIRST pad,
       indefinitely, at no cost.* Before any pad exists a share cannot be
       checked, and one false share voids the round.  The lock cannot
@@ -946,14 +977,6 @@ Internet-Draft                  CIRISLock                  December 2026
       direction do not tell two peers' pads apart, and a state stored
       for one pair is refused for another, as a damaged state is
       (review14_a_state_stored_for_one_pair_is_refused_for_another); for
-
-
-
-Moore                     Expires 17 June 2027                 [Page 17]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
       each peer, that a confirmed pad was ever held with it, stored
       before the first print of a pad with that peer opens; for each
       pair, the count that names its pads, stored before a pad it names
@@ -980,6 +1003,13 @@ Internet-Draft                  CIRISLock                  December 2026
       ATTACK_REPORT_15.md).  Version 16 has had a sixteenth review only
       if reports/ATTACK_REPORT_16.md is present.
 
+
+
+Moore                     Expires 17 June 2027                 [Page 18]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    *  A specified combination of a strong pad with a weak one.  OWED:
       how two ends agree which strong bytes a combination takes, and
       where the unspent strong bytes and their place are kept.
@@ -1001,14 +1031,6 @@ Internet-Draft                  CIRISLock                  December 2026
 3.  The Link
 
    This section is the link's page from "The attackers" on.
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 18]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
 3.1.  The attackers
 
@@ -1037,6 +1059,13 @@ Internet-Draft                  CIRISLock                  December 2026
    *  *PRF.* Under a uniform 32-byte key nobody else holds, the output
       of HMAC-SHA256 cannot be told from a random function's.
 
+
+
+Moore                     Expires 17 June 2027                 [Page 19]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    *  *DUAL.* Under 32-byte keys the attacker knows or chooses as it
       goes, any number of them, the outputs of HMAC-SHA256 on one
       message that is uniform, secret and of a known length cannot be
@@ -1058,13 +1087,6 @@ Internet-Draft                  CIRISLock                  December 2026
    its case to assumptions on that function, one of them itself about
    related keys.  Two more assumptions are used, and neither follows
    from the two above.
-
-
-
-Moore                     Expires 17 June 2027                 [Page 19]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    *  *Collisions.* Nobody finds two different inputs with one SHA-256
       output.  Two ends whose values are not within each other's search
@@ -1092,6 +1114,14 @@ Internet-Draft                  CIRISLock                  December 2026
       and 44 of its 64 rounds (Lu, Kim, Keller and Dunkelman 2006; Lu
       and Kim 2008), at costs far beyond any computing; none found
       reaches the full cipher.  Second-order differential results on
+
+
+
+Moore                     Expires 17 June 2027                 [Page 20]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
       SHA-256's compression function, with differences in these same
       message words, reach 46 and 47 of its 64 steps (Lamberger and
       Mendel 2011; Biryukov, Lamberger, Mendel and Nikolić 2011).
@@ -1111,16 +1141,6 @@ Internet-Draft                  CIRISLock                  December 2026
    role) a round's value = H(H(C, joined), 07 || context) C: thirty-two
    bytes of 06 a state's check = first 8 bytes of H(S, state) S: thirty-
    two bytes of 08
-
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 20]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    Under v, mid and prk the messages begin with different bytes, and two
    that share one differ in the next: 03 is followed by the kind, 11 by
@@ -1150,6 +1170,14 @@ Internet-Draft                  CIRISLock                  December 2026
 
    Operation: Secret::trade(mine, theirs)
 
+
+
+
+Moore                     Expires 17 June 2027                 [Page 21]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    What it does: two devices in one room each give 32 bytes; the secret
    is the XOR, and it is strong (strong()).  Two equal strings are
    refused (Malformed)
@@ -1165,18 +1193,6 @@ Internet-Draft                  CIRISLock                  December 2026
    given up finds nothing to open
 
    Operation: answer(theirs, mine, x, transcript)
-
-
-
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 21]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    What it does: the responder's half: the offer's fresh bytes, fresh
    bytes of its own drawn as the offer's are, and x, at least 32 bytes.
@@ -1210,6 +1226,14 @@ Internet-Draft                  CIRISLock                  December 2026
 
    Operation: round_split, RoundJoin
 
+
+
+
+Moore                     Expires 17 June 2027                 [Page 22]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    What it does: split and Joiner of cirislock.rs for 32 bytes: one
    share for each road, and each share taken only from the road it
    arrived by.  Place i is road i of the report.  The joiner makes the
@@ -1226,13 +1250,6 @@ Internet-Draft                  CIRISLock                  December 2026
    road, in the report's order, and what the report says of every hop
 
    Operation: Secret::from_round(value)
-
-
-
-Moore                     Expires 17 June 2027                 [Page 22]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    What it does: the value of a first round; a value of all zeros is
    refused, as hold_round refuses one.  It is not strong.  It is a
@@ -1265,6 +1282,14 @@ Internet-Draft                  CIRISLock                  December 2026
    was mixed in.  That guard is the one the proof of the round rule is
    made under.  A reviewer ran the reference without it and found no
    failure (reports/LINK_REPORT_3.md); it is kept so that the reference
+
+
+
+Moore                     Expires 17 June 2027                 [Page 23]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    is the machine the proof is about. void_round drops the held round
    only when a session has confirmed and been finished since this end
    last took the round or made a proof for it, as responder or as
@@ -1282,13 +1307,6 @@ Internet-Draft                  CIRISLock                  December 2026
    made does not make them met
 
    Operation: save, load
-
-
-
-Moore                     Expires 17 June 2027                 [Page 23]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    What it does: the whole durable state of the secret: 78 bytes (what
    the clear also needs, the round that made a secret and the rounds
@@ -1321,6 +1339,13 @@ Internet-Draft                  CIRISLock                  December 2026
    1.  The initiator draws fresh bytes, makes its offer and sends them.
        From here on its half exists.
 
+
+
+Moore                     Expires 17 June 2027                 [Page 24]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    2.  The responder draws fresh bytes, answers, and sends them with its
        proof.
 
@@ -1338,14 +1363,6 @@ Internet-Draft                  CIRISLock                  December 2026
    from that session.  Its transcript is both ends' fresh bytes, then
    that session's exchange transcript.  The exchange told each device
    which device is at the other end (constraint 3), and the session's
-
-
-
-Moore                     Expires 17 June 2027                 [Page 24]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    keys keep everyone else out of the round.  The transcript alone does
    not: it is made from what crossed the wire, and a copier of one
    device's secret that reads the wire computes it.  So against a copier
@@ -1377,6 +1394,14 @@ Internet-Draft                  CIRISLock                  December 2026
    its own time, holds or voids a round between halves, and has one half
    at a time, and the network gives any proof ever made to any half it
    fits.  It proves that whenever neither end has a half open the two
+
+
+
+Moore                     Expires 17 June 2027                 [Page 25]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    are a pair the simpler model reaches.  It assumes that an end is
    shown only fresh bytes that were already made, and it leaves storage
    out (constraint 5 says how a stop is read).
@@ -1394,14 +1419,6 @@ Internet-Draft                  CIRISLock                  December 2026
    split it, and its name says which: the name's lowest bit is 0 when
    the device whose name sorts first, byte by byte, split it, and 1 when
    the other did (RoundJoin refuses any other, Malformed).  A device
-
-
-
-Moore                     Expires 17 June 2027                 [Page 25]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    never gives two of its own rounds one name with a peer: it names its
    rounds with a peer from one count that only grows, and stores the
    count before any share of a round leaves.  So no two rounds of a pair
@@ -1433,6 +1450,14 @@ Internet-Draft                  CIRISLock                  December 2026
        "frozen", and says it again until it hears an answer.  A secret
        that is proven, or was traded at contact, is never frozen.
 
+
+
+
+Moore                     Expires 17 June 2027                 [Page 26]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    2.  The far end gives up any half it has open and ANSWERS
        (answer_clear).  An end whose STORED state is proven MAY say
        "kept" at once instead, keeping its half: that state survives any
@@ -1449,14 +1474,6 @@ Internet-Draft                  CIRISLock                  December 2026
        next session repairs the pair.  On "dropped" it drops the value
        too (heard_dropped).  An end that is not frozen keeps its value
        whatever answer it hears.
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 26]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    An end freezes when a time the caller sets has passed with no attempt
    under the value confirmed and finished, measured from the later of
@@ -1489,6 +1506,14 @@ Internet-Draft                  CIRISLock                  December 2026
    far end that said "frozen" is frozen or has dropped, thaws only on
    "kept", and so is never proven either.  Two ends that freeze at once
    both drop.  A late or repeated message changes nothing: "kept" comes
+
+
+
+Moore                     Expires 17 June 2027                 [Page 27]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    only from a proven end whose proven state is stored, which stays
    proven across any stop, and "dropped" only from an end that has
    dropped the value or never held it, and in either case never takes
@@ -1506,13 +1531,6 @@ Internet-Draft                  CIRISLock                  December 2026
    late, and hears any message ever sent, runs in the reference too
    (review6_a_late_store_and_a_late_frozen_drop_nothing_the_far_end_
    proved).
-
-
-
-Moore                     Expires 17 June 2027                 [Page 27]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    What it costs.  The clear's messages are only as good as their
    signatures.  The forging attacker can say "frozen" for an end that
@@ -1545,6 +1563,13 @@ Internet-Draft                  CIRISLock                  December 2026
    those bytes; the same for the responder's; then what the caller gave,
    with no length before it
 
+
+
+Moore                     Expires 17 June 2027                 [Page 28]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    context. the 16 bytes ciris-link/round; the round's name, 8 bytes;
    0x00 for a first round or 0x01 for a later one; the length of from, 8
    bytes, and from; the same for to; the number of roads, 8 bytes; then
@@ -1559,16 +1584,6 @@ Internet-Draft                  CIRISLock                  December 2026
    frozen; the value, 32 bytes; the held round's value, 32 bytes, all
    zero if none; the check, 8 bytes: the first 8 of H(S, the 70 bytes
    before it)
-
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 28]
-
-Internet-Draft                  CIRISLock                  December 2026
-
 
    the five flags. *proven*: 0 from trade and from_round; set by finish
    of either kind; never cleared. *a round is held*: set by hold_round;
@@ -1602,6 +1617,15 @@ Internet-Draft                  CIRISLock                  December 2026
        chose x and the transcript and does not hold v cannot tell the
        session key from random.
 
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 29]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    How it is met: v keys kx, kx keys mid, mid keys prk, and prk keys the
    session key.
 
@@ -1618,14 +1642,6 @@ Internet-Draft                  CIRISLock                  December 2026
    Status: ASSUMED: DUAL.  Holds against the bounded attacker.
    _Condition:_ x is uniform to whoever did not run the exchange, and at
    least 32 bytes.  A key encapsulation's shared secret is; a raw
-
-
-
-Moore                     Expires 17 June 2027                 [Page 29]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    Diffie-Hellman value is not, and goes through the exchange's own
    derivation first.  A copier that runs the exchange itself is in
    constraint 3's condition.
@@ -1654,6 +1670,18 @@ Internet-Draft                  CIRISLock                  December 2026
    1.  *Nothing moves a secret but a proof that matched, or a message of
        the clear.*
 
+
+
+
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 30]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    How it is met: accept changes state only on a match; finish only if
    confirmed; an attempt borrows its secret and can be finished on no
    other.  The clear's messages drop or thaw a first round's value that
@@ -1674,14 +1702,6 @@ Internet-Draft                  CIRISLock                  December 2026
        dropped at both ends by the clear, which is not a parting.  An
        end that is frozen makes no attempt until it has heard the far
        end's answer to its "frozen", and a lost answer is repaired by
-
-
-
-Moore                     Expires 17 June 2027                 [Page 30]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
        saying "frozen" again (review9_a_lost_kept_blocks_every_attempt_
        until_the_clear_is_heard_again).  Against the bounded attacker,
        which loses, delays, repeats and reorders.  Two ends that both
@@ -1710,6 +1730,14 @@ Internet-Draft                  CIRISLock                  December 2026
    one session hold one key. _Assumed there:_ an end is shown only fresh
    bytes that were already made, which is what unguessable bytes give;
    each end uses its fresh bytes once and has one half at a time
+
+
+
+Moore                     Expires 17 June 2027                 [Page 31]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    (condition 5).  RUN on the reference:
    review4_a_reply_that_comes_late_finds_no_half,
    review4_two_slow_replies_part_nothing, and a random network that
@@ -1730,14 +1758,6 @@ Internet-Draft                  CIRISLock                  December 2026
    histories the model has. _Condition:_ whenever the state changes it
    is stored before anything made under the new state is sent or used
    (condition 6).  The proof does not show that condition to be enough;
-
-
-
-Moore                     Expires 17 June 2027                 [Page 31]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    it takes it as kept. offer and answer refuse a state save has not
    handed out since it changed:
    a_state_that_changed_is_saved_before_anything_opens_on_it.
@@ -1764,6 +1784,16 @@ Internet-Draft                  CIRISLock                  December 2026
    a seed it rests on that generator.  This is the one claim on this
    document that rests on no assumption about computing.
 
+
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 32]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    1.  *A round makes a secret only when both ends joined the same bytes
        for the same round, roads and devices.* A share altered on its
        road, or a report that differs in anything, gives two values, and
@@ -1786,14 +1816,6 @@ Internet-Draft                  CIRISLock                  December 2026
        device's secret too, since a round's confirmation travels under
        the keys of a session whose exchange named both devices, and
        against a copier that cannot break the exchange this rests also
-
-
-
-Moore                     Expires 17 June 2027                 [Page 32]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
        on that exchange's secrecy and authentication and on the
        integrity of the session's cipher, all outside the four
        assumptions.
@@ -1820,6 +1842,14 @@ Internet-Draft                  CIRISLock                  December 2026
    (a_round_that_differs_at_the_two_ends_is_void_and_parts_nothing).
    The reference takes no new round until a session has finished
    confirmed after the last was mixed in; the third theorem says the far
+
+
+
+Moore                     Expires 17 June 2027                 [Page 33]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    end has then followed it, or is ahead by exactly the next round.  RUN
    on the reference for every pattern of losses over a round and two
    sessions (a_round_half_mixed_is_repaired_by_the_next_session), over
@@ -1842,14 +1872,6 @@ Internet-Draft                  CIRISLock                  December 2026
    Status: ASSUMED: PRF where the old secret was safe; DUAL where only
    the round's value was, with related inputs where a copier that holds
    the old secret also altered a share of the round: each end's value
-
-
-
-Moore                     Expires 17 June 2027                 [Page 33]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    then cannot be told from uniform by it (the hybrid under DUAL above),
    and it must not be able to make the proof under one from proofs under
    the other.  It says nothing of what was said before that round.
@@ -1861,6 +1883,28 @@ Internet-Draft                  CIRISLock                  December 2026
         bytes a round joins are the same: uniform, made fresh for that
         round, and given to no one but by the split.  The reference
         takes them as input and cannot tell.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 34]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
    2.   *A secret has two copies.* Its saved state is the secret.  It is
         in no backup and no sync.  A copied device is a copied secret,
@@ -1899,13 +1943,6 @@ Internet-Draft                  CIRISLock                  December 2026
         will refuse that session, and the next one under the value
         repairs the pair.
 
-
-
-Moore                     Expires 17 June 2027                 [Page 34]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    4.   *The exchange and the transcript.* x is the output of an
         exchange the two devices ran for this attempt, uniform to
         whoever did not run it.  It is an output the exchange derives
@@ -1916,6 +1953,14 @@ Internet-Draft                  CIRISLock                  December 2026
         takes.  Constraint 2 then rests on that derivation as well.  The
         transcript the caller gives names both devices, and the secret
         is chosen by the peer it names.
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 35]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
    5.   *Fresh bytes are drawn at random and used once, and an end is in
         one attempt at a time.* Each end draws at least 16 random bytes
@@ -1955,13 +2000,6 @@ Internet-Draft                  CIRISLock                  December 2026
            time, or after a stop, a repeated offer is answered again, at
            this cost and no other.
 
-
-
-Moore                     Expires 17 June 2027                 [Page 35]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
         *  An end that offers twice with the same bytes can accept a
            proof whose maker has since given the attempt up and moved.
            If that proof is for a round, this end mixes the round at a
@@ -1969,6 +2007,16 @@ Internet-Draft                  CIRISLock                  December 2026
            good (review4_a_reply_that_comes_late_finds_no_half shows
            it).  An end that answers twice with the same bytes is open
            to the same.
+
+
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 36]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
         *  An offer is given up before anything else is done with its
            secret.  In memory the borrow makes that so.  A caller that
@@ -2008,16 +2056,6 @@ Internet-Draft                  CIRISLock                  December 2026
         cannot see.  A state older than the newest stored is never
         loaded.
 
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 36]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
         *  An end that loads a state more than 4 steps behind is
            refused.  An end that loads a state from before it took a
            round, when the far end has gone on to mix that round in, is
@@ -2027,6 +2065,14 @@ Internet-Draft                  CIRISLock                  December 2026
         *  An end that uses a key and stops before its state is stored
            comes back holding the value that made the key.  Constraint 6
            is then void for that session.
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 37]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
         *  A proof sent before its state was stored, with the state then
            lost, leaves the two ends two steps apart where one was the
@@ -2066,14 +2112,6 @@ Internet-Draft                  CIRISLock                  December 2026
         and the two have taken one again.  It drops it when a session
         that allows it finishes: at once if the far end has said it
         holds no such round, otherwise after a time the caller sets.
-
-
-
-Moore                     Expires 17 June 2027                 [Page 37]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
         That parts nothing, and sessions go on meanwhile.  Two devices
         that split later rounds for each other at once go on with the
         round split by the device whose name sorts first: the other
@@ -2084,6 +2122,13 @@ Internet-Draft                  CIRISLock                  December 2026
 
    *  *It hides nothing from whoever breaks HMAC-SHA256 or the session's
       cipher.*
+
+
+
+Moore                     Expires 17 June 2027                 [Page 38]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
    *  *Who holds a secret with whom can be seen by the recording
       attacker.* It computes the keys a link would have had without a
@@ -2120,16 +2165,6 @@ Internet-Draft                  CIRISLock                  December 2026
       This part hides no traffic: who talks to whom is the network's to
       hide or to show.
 
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 38]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    *  *A first round over roads is not proof of who is there.* Whoever
       is on every road can stand in the middle, and is then the device
       that proven() speaks of.  So can whoever read the shares on every
@@ -2141,6 +2176,15 @@ Internet-Draft                  CIRISLock                  December 2026
    *  *Each relay on a road can read that road's share* when it can open
       what the share travelled in, and it learns which two devices made
       the round.
+
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 39]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
    *  *A round does not heal a copied device against an attacker that
       also breaks the exchanges.* The copier holds that device's secrets
@@ -2178,14 +2222,6 @@ Internet-Draft                  CIRISLock                  December 2026
    *  *Whoever can ask for a round's confirmation holds a round in
       place.* An end that answers, or that opens its own offer on a
       reply, has sent a proof for the round, so it may not drop the
-
-
-
-Moore                     Expires 17 June 2027                 [Page 39]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
       round until a session has confirmed again.  The asker needs a
       session with that end.  An end that means to drop a round does so
       when the session that allows it finishes, before it opens anything
@@ -2197,6 +2233,14 @@ Internet-Draft                  CIRISLock                  December 2026
 
    *  *A device that is taken opens its open sessions*, and the last
       session if this end had not yet stepped past it.
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 40]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
    *  *A round's confirmation gives no key.* The first session under a
       first round's value does, and it has an exchange in it like any
@@ -2234,14 +2278,6 @@ Internet-Draft                  CIRISLock                  December 2026
       it, and the model's step that takes a round requires that none is
       held;
 
-
-
-
-Moore                     Expires 17 June 2027                 [Page 40]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    *  which round an end holds: a round has no name in the model, and
       whenever both ends hold a round its confirmation may confirm.  In
       the reference two ends that hold different values never confirm
@@ -2254,6 +2290,14 @@ Internet-Draft                  CIRISLock                  December 2026
       steps the value, and load clears it.  So where one end is behind
       by a round, the round it holds is the one the other mixed.  (An
       end may hold two rounds at one value, one dropped and the next
+
+
+
+Moore                     Expires 17 June 2027                 [Page 41]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
       taken, but makes proofs for one:
       review9_at_one_value_an_end_makes_proofs_for_one_round.)  A reader
       ran the model's shapes on the reference's values at 537,456 points
@@ -2288,16 +2332,6 @@ Internet-Draft                  CIRISLock                  December 2026
       already there when it was made, and a frozen end has no half, so
       the model has every history the reference has, and more;
 
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 41]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    *  signatures: a message comes from the end it names.  Against the
       forging attacker that is not so, and "What it costs" above says
       what follows;
@@ -2311,6 +2345,14 @@ Internet-Draft                  CIRISLock                  December 2026
       not in the model.  The round's name and splitter in every message,
       and a device that never gives two of its own rounds one name with
       a peer, keep them apart;
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 42]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
    *  storage: the frozen state is stored before "frozen" leaves, the
       proven state before "kept" leaves (the reference refuses until it
@@ -2344,31 +2386,43 @@ Internet-Draft                  CIRISLock                  December 2026
    plain" and "What this part makes plain", and what is not yet built or
    specified under "What it is not yet".
 
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 42]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
 5.  IANA Considerations
 
    This document has no IANA actions.
 
-6.  Normative References
+6.  References
+
+6.1.  Normative References
 
    [RFC2104]  Krawczyk, H., Bellare, M., and R. Canetti, "HMAC: Keyed-
               Hashing for Message Authentication", RFC 2104,
               DOI 10.17487/RFC2104, February 1997,
               <https://www.rfc-editor.org/rfc/rfc2104>.
 
+
+
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 43]
+
+Internet-Draft                  CIRISLock                  December 2026
+
+
    [RFC6234]  Eastlake 3rd, D. and T. Hansen, "US Secure Hash Algorithms
               (SHA and SHA-based HMAC and HKDF)", RFC 6234,
               DOI 10.17487/RFC6234, May 2011,
               <https://www.rfc-editor.org/rfc/rfc6234>.
+
+6.2.  Informative References
+
+   [I-D.moore-scitt-ciris-ceg]
+              Moore, E., "Signed Attestation Rows of the CIRIS Epistemic
+              Grammar and Their Relationship to SCITT", Work in
+              Progress, Internet-Draft, draft-moore-scitt-ciris-ceg-05,
+              7 December 2026, <https://datatracker.ietf.org/doc/html/
+              draft-moore-scitt-ciris-ceg-05>.
 
 Appendix A.  Prior Work on the Lock
 
@@ -2399,21 +2453,18 @@ Appendix A.  Prior Work on the Lock
       routing.  An XOR-only scheme for layered multipath networks,
       arXiv:2509.25113.
 
-
-
-
-
-
-
-Moore                     Expires 17 June 2027                 [Page 43]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    *  *The one-time pad with a Wegman and Carter authenticator* is the
       standard way keys from quantum key distribution are used, and its
       key handling has its own literature (Portmann, "Key recycling in
       authentication", arXiv:1202.1229).
+
+
+
+
+Moore                     Expires 17 June 2027                 [Page 44]
+
+Internet-Draft                  CIRISLock                  December 2026
+
 
    What the repository adds is not a scheme.  It is a bare statement of
    one in plain words, a reference short enough to read in one sitting,
@@ -2458,60 +2509,9 @@ Acknowledgments
 
 Author's Address
 
-
-
-
-Moore                     Expires 17 June 2027                 [Page 44]
-
-Internet-Draft                  CIRISLock                  December 2026
-
-
    Eric Moore
    CIRIS L3C
    Email: eric@ciris.ai
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 

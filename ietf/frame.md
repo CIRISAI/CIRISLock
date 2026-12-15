@@ -29,6 +29,7 @@ normative:
   RFC6234:
 
 informative:
+  I-D.moore-scitt-ciris-ceg:
 
 --- abstract
 
@@ -77,6 +78,17 @@ the exchange does (constraints 1 and 2 of {{link}}). The lock is for
 the narrower case of two ends that can keep its five conditions.
 Neither part does what public-key cryptography does for strangers: both
 need two devices that have met, or roads that no one party saw all of.
+
+CIRISLock is one of three parts, each stated as one function. The
+record is the CIRIS Epistemic Grammar (CEG)
+{{I-D.moore-scitt-ciris-ceg}}: signed rows that carry a group's
+statements between devices. A second function, over the rows a node
+holds, decides what those statements mean. The lock and the link are
+meant to keep what travels between two devices secret, and neither
+signs anything a third party can check. Signatures are the record's.
+The link is built into one implementation's session handshake, and no
+transport calls it yet. The lock is not joined to the other two. This
+document can be read without them.
 
 The text of {{lock}} and {{link}} is the text of the design's two
 pages, `README.md` and `LINK.md` of the repository named above, at lock

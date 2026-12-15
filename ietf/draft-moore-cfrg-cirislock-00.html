@@ -1422,7 +1422,15 @@ the document. The references are not hardened software.<a href="#section-abstrac
             <p id="section-toc.1-1.5.1"><a href="#section-5" class="auto internal xref">5</a>.  <a href="#name-iana-considerations" class="internal xref">IANA Considerations</a></p>
 </li>
           <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6">
-            <p id="section-toc.1-1.6.1"><a href="#section-6" class="auto internal xref">6</a>.  <a href="#name-normative-references" class="internal xref">Normative References</a></p>
+            <p id="section-toc.1-1.6.1"><a href="#section-6" class="auto internal xref">6</a>.  <a href="#name-references" class="internal xref">References</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.1">
+                <p id="section-toc.1-1.6.2.1.1"><a href="#section-6.1" class="auto internal xref">6.1</a>.  <a href="#name-normative-references" class="internal xref">Normative References</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.2">
+                <p id="section-toc.1-1.6.2.2.1"><a href="#section-6.2" class="auto internal xref">6.2</a>.  <a href="#name-informative-references" class="internal xref">Informative References</a></p>
+</li>
+            </ul>
 </li>
           <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7">
             <p id="section-toc.1-1.7.1"><a href="#appendix-A" class="auto internal xref">Appendix A</a>.  <a href="#name-prior-work-on-the-lock" class="internal xref">Prior Work on the Lock</a></p>
@@ -1469,11 +1477,21 @@ the exchange does (constraints 1 and 2 of <a href="#link" class="auto internal x
 the narrower case of two ends that can keep its five conditions.
 Neither part does what public-key cryptography does for strangers: both
 need two devices that have met, or roads that no one party saw all of.<a href="#section-1-4" class="pilcrow">¶</a></p>
-<p id="section-1-5">The text of <a href="#lock" class="auto internal xref">Section 2</a> and <a href="#link" class="auto internal xref">Section 3</a> is the text of the design's two
+<p id="section-1-5">CIRISLock is one of three parts, each stated as one function. The
+record is the CIRIS Epistemic Grammar (CEG)
+<span>[<a href="#I-D.moore-scitt-ciris-ceg" class="cite xref">I-D.moore-scitt-ciris-ceg</a>]</span>: signed rows that carry a group's
+statements between devices. A second function, over the rows a node
+holds, decides what those statements mean. The lock and the link are
+meant to keep what travels between two devices secret, and neither
+signs anything a third party can check. Signatures are the record's.
+The link is built into one implementation's session handshake, and no
+transport calls it yet. The lock is not joined to the other two. This
+document can be read without them.<a href="#section-1-5" class="pilcrow">¶</a></p>
+<p id="section-1-6">The text of <a href="#lock" class="auto internal xref">Section 2</a> and <a href="#link" class="auto internal xref">Section 3</a> is the text of the design's two
 pages, <code>README.md</code> and <code>LINK.md</code> of the repository named above, at lock
 version 16 and link version 14. Names in code font that end in <code>.rs</code>,
 <code>.lean</code> or <code>.md</code>, and the names of tests and theorems, are files and
-items of that repository.<a href="#section-1-5" class="pilcrow">¶</a></p>
+items of that repository.<a href="#section-1-6" class="pilcrow">¶</a></p>
 <div id="status">
 <section id="section-1.1">
         <h3 id="name-status-of-the-design">
@@ -2816,21 +2834,41 @@ specified under "What it is not yet".<a href="#section-4-4" class="pilcrow">¶</
 <p id="section-5-1">This document has no IANA actions.<a href="#section-5-1" class="pilcrow">¶</a></p>
 </section>
 </div>
-<div id="sec-normative-references">
+<div id="sec-combined-references">
 <section id="section-6">
-      <h2 id="name-normative-references">
-<a href="#section-6" class="section-number selfRef">6. </a><a href="#name-normative-references" class="section-name selfRef">Normative References</a>
+      <h2 id="name-references">
+<a href="#section-6" class="section-number selfRef">6. </a><a href="#name-references" class="section-name selfRef">References</a>
       </h2>
+<div id="sec-normative-references">
+<section id="section-6.1">
+        <h3 id="name-normative-references">
+<a href="#section-6.1" class="section-number selfRef">6.1. </a><a href="#name-normative-references" class="section-name selfRef">Normative References</a>
+        </h3>
 <dl class="references">
 <dt id="RFC2104">[RFC2104]</dt>
-      <dd>
+        <dd>
 <span class="refAuthor">Krawczyk, H.</span>, <span class="refAuthor">Bellare, M.</span>, and <span class="refAuthor">R. Canetti</span>, <span class="refTitle">"HMAC: Keyed-Hashing for Message Authentication"</span>, <span class="seriesInfo">RFC 2104</span>, <span class="seriesInfo">DOI 10.17487/RFC2104</span>, <time datetime="1997-02" class="refDate">February 1997</time>, <span>&lt;<a href="https://www.rfc-editor.org/rfc/rfc2104">https://www.rfc-editor.org/rfc/rfc2104</a>&gt;</span>. </dd>
 <dd class="break"></dd>
 <dt id="RFC6234">[RFC6234]</dt>
-    <dd>
+      <dd>
 <span class="refAuthor">Eastlake 3rd, D.</span> and <span class="refAuthor">T. Hansen</span>, <span class="refTitle">"US Secure Hash Algorithms (SHA and SHA-based HMAC and HKDF)"</span>, <span class="seriesInfo">RFC 6234</span>, <span class="seriesInfo">DOI 10.17487/RFC6234</span>, <time datetime="2011-05" class="refDate">May 2011</time>, <span>&lt;<a href="https://www.rfc-editor.org/rfc/rfc6234">https://www.rfc-editor.org/rfc/rfc6234</a>&gt;</span>. </dd>
 <dd class="break"></dd>
 </dl>
+</section>
+</div>
+<div id="sec-informative-references">
+<section id="section-6.2">
+        <h3 id="name-informative-references">
+<a href="#section-6.2" class="section-number selfRef">6.2. </a><a href="#name-informative-references" class="section-name selfRef">Informative References</a>
+        </h3>
+<dl class="references">
+<dt id="I-D.moore-scitt-ciris-ceg">[I-D.moore-scitt-ciris-ceg]</dt>
+      <dd>
+<span class="refAuthor">Moore, E.</span>, <span class="refTitle">"Signed Attestation Rows of the CIRIS Epistemic Grammar and Their Relationship to SCITT"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-moore-scitt-ciris-ceg-05</span>, <time datetime="2026-12-07" class="refDate">7 December 2026</time>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-moore-scitt-ciris-ceg-05">https://datatracker.ietf.org/doc/html/draft-moore-scitt-ciris-ceg-05</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+</dl>
+</section>
+</div>
 </section>
 </div>
 <div id="prior-work-on-the-lock">

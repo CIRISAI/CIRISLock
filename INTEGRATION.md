@@ -32,7 +32,7 @@ session part's code is the same as at link version 9.*
 | Part | What it decides or does | Where |
 |---|---|---|
 | The kernel | What a set of signed rows means. It carries no bytes and holds no secret. | CIRISKernel |
-| The record | Carries signed rows between devices and keeps them. | the CIRIS evidence graph |
+| The record | Carries signed rows between devices and keeps them. | the CIRIS Epistemic Grammar (CEG) |
 | The lock | Pads: split, join, seal, stamp. It decides nothing about meaning. | `cirislock.rs` |
 | The link | A secret between two devices: the trade, the session, the step, rounds over roads, and the acts of the clear. | `cirislink.rs` |
 | The transport's cryptography and keyring | The link's session part as hardened software, its binding to the transit handshake, and the stored slot. | CIRISVerify, FSD-009 |

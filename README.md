@@ -181,7 +181,7 @@ It is one of three parts, each stated as one function and each published with it
 
 - the **kernel** decides what a group's statements mean: who is in a room, what counts, what is
   settled ([CIRISKernel](https://github.com/CIRISAI/CIRISKernel));
-- the **record** carries those statements between devices (the CIRIS evidence graph, CEG);
+- the **record** carries those statements between devices (the CIRIS Epistemic Grammar, CEG);
 - the **lock**, this repository, is meant to keep what travels between two devices secret and
   proves which of the two sent it.
 

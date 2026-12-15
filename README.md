@@ -2,13 +2,14 @@
 
 **Secrecy and proof of origin between two parties, from parts that say nothing alone, stated as one
 function. It rests on no problem believed to be hard: no key exchange, no signature, no hash. Its
-safety rests instead on five things anyone can name, set out below: that no one party saw or
-filled every road, by reading the share on it or putting its own there first; that the random
+safety rests instead on five things anyone can name, set out below: that no party other than
+the two ends saw or filled every road, by reading the share on it or putting its own there
+first, in a pad's making or in any round behind it since the two last traded at contact; that the random
 bytes were truly random; that each device's stored state stays its own to read and to write and
 never goes back, so that no byte of pad is used twice; that spent pad is gone; and
 that the shares of a first pad came from the far end.**
 
-*Version 13, 14 December 2026. This design was broken twice by hostile reviews on the day it was
+*Version 14, 14 December 2026. This design was broken twice by hostile reviews on the day it was
 written. A third review found no break of the core and four faults, a fourth three, a fifth
 four. A sixth broke two things the fifth's answers had added. A seventh found no break and no
 fault, and two places where this page said more than was so. An eighth found no break and no
@@ -17,7 +18,9 @@ rounds share a name, at no cost to secrecy or origin; it found no fault. A tenth
 page said of a first pad: one party that read every road but one and put its own share first on
 that one holds the pad the joining end takes. An eleventh found no break and no fault, and two
 places where this page said more than was so. A twelfth found no break, one fault and one
-place where this page said more than was so. All twelve reports are kept beside it.*
+place where this page said more than was so. A thirteenth broke what this page said of a
+growth round: whoever holds the pad that stamps a round can make the round itself. All
+thirteen reports are kept beside it.*
 
 - *Version 1 let a message choose where its own authenticator key was read from. An attacker who
   knew one plaintext could forge (`reports/ATTACK_REPORT_1.md`, `history/cirislock_v1_broken.rs`).*
@@ -111,18 +114,35 @@ place where this page said more than was so. All twelve reports are kept beside 
 - *Version 13 answers them. A receiver that met another print answers `Conflict` before any
   other check. A pad's name is cut once: an end looks for stored states under that name before
   it cuts. The sender of a round holds what follows until the far end's print of the new pad
-  opens. The node keeps a round's stamp and shares until the round's pad is stored. It has not
-  yet been attacked.*
+  opens. The node keeps a round's stamp and shares until the round's pad is stored. The
+  thirteenth review broke what this page said a growth round rests on. A round's stamp refuses
+  a filled road only against a filler that does not hold the stamping pad. Whoever already holds
+  that pad, having watched every road of the round that made it, can fill every road of the next
+  round with its own shares and stamp them, so a weak pad someone else holds never heals. It
+  found one fault: an empty `seal` neither closed a sending half that should close nor answered
+  `Closed`. It found that a stamp under a held pad tells its holder which pad a round made, and
+  that a stored state names its pad and not its peer. It also found that nothing said what
+  giving a round up does, or how the two states cut from one pad are stored
+  (`reports/ATTACK_REPORT_13.md`, `history/cirislock_v13.rs`).*
+- *Version 14 answers them. What a pad rests on is that no party other than the two ends saw or
+  filled every road of its making, nor of any round behind it back to a pad traded at contact:
+  only contact heals a pad. `seal` reads whether it may send before it reads the message. Both
+  halves give their pad's name and direction, so a node checks a loaded state against its pair.
+  The two states cut from a pad are stored in one write, and giving a round up ends the holding
+  back and nothing else. It has not yet been attacked.*
 
 *Every attack the reference can refuse is a test in it. Five cannot be refused by any code here,
 and are conditions instead: random strings that are not random; a state loaded from an older
 save; a stored state that someone else can read or write; storage that keeps what was wiped; and
-a pad made over roads every one of which one party saw or, for a first pad, filled.*
+a pad over roads every one of which one party other than the two ends saw or filled, in its
+making or in any round behind it since a pad traded at contact. Denials are not among them:
+closing a pad by forgeries, voiding a round by one share and deleting by delay cost a pad or a
+round, never a secret, and are listed under what the lock makes plain.*
 
 *A lock is only as good as the recorded attempts to break it. This is published so that the next
 break can be found.*
 
-*The reference is `cirislock.rs`: one file, the standard library only, 59 tests. It is a statement
+*The reference is `cirislock.rs`: one file, the standard library only, 63 tests. It is a statement
 of the design that can be run. It is not hardened software and guards nothing yet.*
 
 ## What it is for
@@ -211,15 +231,22 @@ whoever saw every road the XOR of the two results.
 **Weak and strong say what a pad's secrecy rests on.** A strong pad rests on a room: a person
 can judge whether anyone else was in it. A weak pad rests on its roads being separate, which
 nobody at either end can see for themselves. Weak does not mean broken: a weak pad is secret
-if no one party saw or filled every road (a growth round's stamp refuses a filled road, so for
-a round it is enough that no one party saw every road). Strong does not mean large. Bytes grown
+if no party other than the two ends saw or filled every road of its making, nor of any round
+behind it back to a pad traded at contact. A growth round's stamp refuses a filled road only
+against a filler that does not hold the pad that stamps it. Whoever holds that pad can make the
+round itself, filling every road with shares of its own, and the far end takes them as the
+maker's (`review13_a_holder_of_the_stamping_pad_fills_every_road_of_a_later_round`). So a pad
+someone else holds stays theirs through every round grown from it, and only a pad traded at
+contact, or one combined with such a pad, ends that. Strong does not mean large. Bytes grown
 over roads are weak, whatever pad stamped the round (below): the stamp proves who sent them and
 adds no secrecy. A strong pad is a stock: it is spent byte for byte, and only another meeting
 makes more. An application that shows a grade shows the grade of the bytes in use: strong where
 bytes traded at contact are in them, weak otherwise.
 
 **Whether a pad is weak or strong is a separate matter from whether a device is listed.** A
-strong pad never travelled: nothing was sent, so nobody else can know it exists. A weak pad's
+strong pad never travelled: nothing was sent in its making. Once it is used, its name is in
+every header, and whoever saw no round carry that name learns that a pad not made over roads
+exists. A weak pad's
 shares travelled, and every third party on a road knows that these two devices made one. A
 device that is listed nowhere can hold a strong pad with anyone it has met. A device that will
 not be seen making a pad has that one choice.
@@ -281,7 +308,8 @@ against such shares is one of the old pad's counted failures. What the stamp say
 checked before the shares are looked at: a stamp for another pad, of another kind or over
 another length is refused on its own 46 bytes, uncounted
 (`review8_a_stamp_is_read_before_the_shares_are_looked_at`). The new pad is confirmed by its print before use. That gives integrity: the
-new pad is the one the end that holds the old pad drew. It does not give secrecy, and it does
+new pad is the one an end that holds the old pad drew, and that is the far end only where no one
+else holds the old pad. It does not give secrecy, and it does
 not say who speaks under the new pad: **each round of growth is secret only if no one party saw
 every road in that round**, and whoever saw every road holds the new pad too and can read and
 speak as either end under it. One moment of contact protects what was traded then, and proves
@@ -294,7 +322,8 @@ pad a round, and at least 1,056.
 first pad from a growth round, and a share cannot say: before a first pad, nothing has checked
 what a share says of itself. A caller that gives a growth round's shares to a first pad's
 joiner gets a first pad: as good as its roads and no better (condition 5). So the rule is the
-caller's. An end that holds a confirmed pad with a peer takes shares in that peer's name only
+caller's. An end that holds, or has held, a confirmed pad with a peer takes shares in that
+peer's name only
 through `Joiner::growth`. It makes a first pad with that peer again only on its own person's
 act. An end that made a first pad of whatever arrived in a peer's name would give that peer's
 place to whoever filled every road.
@@ -305,7 +334,12 @@ again (`review6_a_message_opened_before_a_round_is_complete_loses_the_round`). T
 the stamp after the shares, and the sender holds what follows. It seals nothing more under the
 old pad until the far end's print of the new pad opens, which shows that every share arrived and
 the round was taken, or until it gives the round up after a time it sets. The receiver cannot
-hold back: a share proves nothing before the stamp.
+hold back: a share proves nothing before the stamp. Giving a round up ends the holding back and
+nothing else: the maker keeps the new pad's states, so a print of it that opens later still
+confirms it. Until then the maker keeps the round's shares and stamp, which together with its
+states are the new pad, and sends them again after a stop. While the round is in flight it does
+not send its print of the old pad again: a print is a message in its order, and would pass over
+the stamp.
 
 ## What must be true, and what the lock cannot check
 
@@ -331,7 +365,8 @@ hold back: a share proves nothing before the stamp.
    loads a state older than the newest it stored. A round's pad is stored with the states that
    made it, in this order. The maker stores the new pad and its count of names before any share
    or the stamp leaves. The reader stores the pad `take_stamped` gave it before its own state,
-   or in one write with it. **A pad's name is cut once.** An end cuts a pad with `pads` once
+   or in one write with it. **A pad's name is cut once.** It stores the two states cut from a pad
+   in one write, before anything made under either leaves. An end cuts a pad with `pads` once
    for its name. Before it cuts one it looks for stored states under that name, and where they
    exist it keeps them and wipes the bytes it was given. It deletes a stored pad once the two
    states cut from it are stored. A pad cut twice gives two sets of counters, which seal two
@@ -399,9 +434,9 @@ hold back: a share proves nothing before the stamp.
    (`review5_a_first_pad_is_made_with_whoever_filled_every_place`), and one that reads every road
    but one and fills that one
    (`review10_one_road_filled_and_the_rest_watched_is_the_far_end_of_a_first_pad`). The print says two ends hold
-   one pad. It does not say who they are. Contact does. A growth round says who drew the new
-   pad: its stamp is under a pad already held, and is made by the end that drew it, in the call
-   that makes its shares. Whoever saw every road of the round holds the new pad too, and can
+   one pad. It does not say who they are. Contact does. A growth round says that whoever drew the
+   new pad holds the old one: its stamp is under the old pad, made in the call that makes its
+   shares. That is the far end only where nobody else holds the old pad. Whoever saw every road of the round holds the new pad too, and can
    read and speak as either end under it.
 
 ## What the lock makes plain, because nothing else is in the way
@@ -410,7 +445,8 @@ In the lock, this is the only cryptography on the wire; the link, the second par
 HMAC-SHA256 (`LINK.md`).
 
 - **If one party watches every road and there was never contact, there is no secrecy at all.**
-  For a first pad, filling a road counts as watching it.
+  For a first pad, filling a road counts as watching it, and for a round so does holding the pad
+  that stamps it.
 - **A first meeting over roads alone is not proof of who is there.** Someone who can put a share
   on every road it does not read, at that moment, can be the far end, or stand in the middle
   (condition 5).
@@ -426,7 +462,10 @@ HMAC-SHA256 (`LINK.md`).
   whoever is on a road sees that road's share; the new pad is all of them together and never
   travels whole. The lock hides the content of sealed messages and nothing else. A tag is
   masked by a value that is uniform but for one value in `2^61` having double weight, so what a
-  tag reveals is not exactly nothing: it is bounded by about `2^-60`.
+  tag reveals is not exactly nothing: it is bounded by about `2^-60`, to whoever has not seen its
+  key slot. Whoever holds the pad that stamps a round has: the stamp, with the shares it saw,
+  then gives it two equations in the shares it did not see, and it can tell which pad the round
+  made (`review13_a_stamp_under_a_held_pad_tells_which_pad_a_round_made`).
 - **A late message is a lost message.** If B arrives before A, A is refused. The layer above must
   acknowledge and resend. An attacker who can delay can therefore delete, as on any road.
 - **An attacker can close a pad** by sending 65,536 bad messages, about 3 megabytes. That costs the
@@ -466,7 +505,10 @@ HMAC-SHA256 (`LINK.md`).
   `NotForThisPad`, `Closed`, `Conflict`, `Unconfirmed`, `NotReady`, `Damaged`, `WrongTake`,
   `WrongRoad`, `Unfit`. The reason is for the node itself. Sending it back down
   the road would tell an attacker the receiver's counters.
-- **Kept by the node:** its pads and counters; for each pair, the count that names its pads,
+- **Kept by the node:** its pads and counters, each stored under its peer: a stored state names
+  its pad and not its peer, and names are unique only within a pair, so after `load` the node
+  checks `pad_id` and `dir` against the pair it asked for
+  (`review13_a_stored_state_names_its_pad_and_not_its_peer`); for each pair, the count that names its pads,
   stored before a pad it names leaves;
   the shares of rounds in flight, as they arrived with their roads, and each round's stamp,
   which it adds again to new joiners after a stop (a `Joiner` is not stored), and wipes once
@@ -476,13 +518,14 @@ HMAC-SHA256 (`LINK.md`).
 
 ## What it is not yet
 
-- Sound by any record. Twelve hostile reviews: two breaks, then four faults, three, four, two
+- Sound by any record. Thirteen hostile reviews: two breaks, then four faults, three, four, two
   breaks again, in what the answers to the fifth had added, then two overstated claims, then
   two more, then one broken property (`reports/ATTACK_REPORT_9.md`), then one broken statement
   of what a first pad rests on (`reports/ATTACK_REPORT_10.md`), then two overstated claims and
   no break (`reports/ATTACK_REPORT_11.md`), then one fault and no break
-  (`reports/ATTACK_REPORT_12.md`). Version 13 has had a thirteenth review only if
-  `reports/ATTACK_REPORT_13.md` is present.
+  (`reports/ATTACK_REPORT_12.md`), then one broken statement of what a growth round rests on
+  (`reports/ATTACK_REPORT_13.md`). Version 14 has had a fourteenth review only if
+  `reports/ATTACK_REPORT_14.md` is present.
 - Stated in Lean beyond constraint 1. OWED: the forgery bound of constraint 4, the print bound of constraint 5, and a link between
   the Lean group and the reference's bytes.
 - Sized: pad per pair per year.

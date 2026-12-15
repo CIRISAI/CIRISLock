@@ -1,4 +1,4 @@
-//! CIRISLock, reference, version 13. Standard library only. No hash, no key exchange, no signature.
+//! CIRISLock, reference, version 14. Standard library only. No hash, no key exchange, no signature.
 //!
 //! Version 1 let a message choose where its authenticator key was read from (reports/ATTACK_REPORT_1.md).
 //! Version 2 fixed that and was broken again (reports/ATTACK_REPORT_2.md): its tag covered the ciphertext,
@@ -78,15 +78,20 @@
 //! that nothing said a stored pad is cut once, who holds messages back during a round, or that
 //! the node keeps a round's stamp. Version 13 answers them: `open`, `check` and `take_stamped`
 //! read the receiver's `Conflict` first, and the page says the rest.
+//! A thirteenth review (reports/ATTACK_REPORT_13.md) broke what the page said a growth round
+//! rests on: whoever holds the pad that stamps a round can fill every road of it and stamp it,
+//! so a weak pad someone else holds never heals. It found one fault, an empty `seal` that
+//! neither closed nor answered `Closed`. Version 14 says only contact heals a pad, `seal` reads
+//! `may_send` first, and `pad_id` and `dir` let a node check a loaded state against its pair.
 //! Every attack the reference CAN refuse is a test below. Five cannot be refused by any code
 //! here and are conditions instead: random strings that are not random; a state loaded from an
 //! older save; a stored state that someone else can read or write; storage that keeps what was
-//! wiped; and a pad made over roads every one of which one party saw or, for a first pad,
-//! filled.
+//! wiped; and a pad over roads every one of which one party other than the two ends saw or
+//! filled, in its making or in any round behind it since a pad traded at contact.
 //!
 //! Operations: `split`, `Joiner::{new, growth, add, take, take_stamped}`, `pads`,
-//! `SendPad::{confirm, seal, stamp, split_round, close, save, load}`,
-//! `RecvPad::{open, check, save, load}`.
+//! `SendPad::{confirm, seal, stamp, split_round, close, save, load, pad_id, dir}`,
+//! `RecvPad::{open, check, save, load, pad_id, dir}`.
 //! Everything is XOR, arithmetic modulo the prime 2^61 - 1, and, for the print alone,
 //! multiplication in the field of 2^128 elements.
 //! Random bytes are an INPUT: this file never makes any.
@@ -615,6 +620,10 @@ fn open_state(b: &[u8], fixed: usize) -> Result<(&[u8], &[u8]), Refusal> {
 }
 
 impl SendPad {
+    /// The pad's name and this half's direction. A stored state names its pad and not its peer:
+    /// after `load` the caller checks both against the pair it asked for.
+    pub fn pad_id(&self) -> u64 { self.pad_id }
+    pub fn dir(&self) -> u8 { self.dir }
     pub fn messages_left(&self) -> u64 { (self.keys.len() / KEY) as u64 - self.next_i }
     pub fn mask_left(&self) -> usize { self.mask.len() - self.next_mask }
 
@@ -692,8 +701,8 @@ impl SendPad {
     /// `far` is this end's own receiver for the same pad. A message has at least one byte: an
     /// empty one is refused, so what opens empty at the far end is its print and nothing else.
     pub fn seal(&mut self, far: &RecvPad, message: &[u8]) -> Result<Vec<u8>, Refusal> {
-        if message.is_empty() { return Err(Refusal::Malformed); }
         self.may_send(far)?;
+        if message.is_empty() { return Err(Refusal::Malformed); }
         self.emit(SEALED, message, true)
     }
     /// Stamp: prove the origin of data that is NOT hidden, which travels beside its stamp.
@@ -721,7 +730,7 @@ impl SendPad {
     /// up after a time the caller sets. Costs one key slot
     /// and no mask. On a refusal nothing is spent and no share is made, except where this end's
     /// own receiver has closed or met another print: then the whole sending half is closed and
-    /// wiped (`Conflict`, then `Closed`), as at `seal`. The shares together are
+    /// wiped (`Conflict`, or `Closed` where the receiver closed by failures), as at `seal`. The shares together are
     /// the new pad: they are the caller's to wipe once sent, as `secret` is once `pads` has it.
     /// This end keeps the role it has under the old pad when it cuts the new one.
     pub fn split_round(&mut self, far: &RecvPad, pad_id: u64, secret: &[u8], random: &[Vec<u8>]) -> Result<(Vec<Share>, Vec<u8>), Refusal> {
@@ -745,6 +754,9 @@ impl SendPad {
 impl RecvPad {
     pub fn confirmed(&self) -> bool { self.confirmed }
     pub fn fails(&self) -> u32 { self.fails }
+    /// The pad's name and this half's direction, as for `SendPad`.
+    pub fn pad_id(&self) -> u64 { self.pad_id }
+    pub fn dir(&self) -> u8 { self.dir }
 
     /// The whole state, to be stored durably and in one piece after every accepted message and
     /// every stamp that checks (`check`, `Joiner::take_stamped`), BEFORE either is acted on, and
@@ -815,7 +827,8 @@ impl RecvPad {
     /// Open a sealed message or a confirmation. A confirmation returns an empty message, and
     /// nothing else does: a sealed message has at least one byte.
     /// The plaintext is recovered into a scratch buffer and released only if the tag over the
-    /// header and that plaintext matches. A refusal spends no key slot and no mask byte. One that
+    /// header and that plaintext matches. A refusal spends no key slot and no mask byte, but for
+    /// a print that opens and is not this end's own: that receiver is wiped (`Conflict`). One that
     /// did tag work is counted, and so is one that names a counter or a mask range this end
     /// cannot use; the one that reaches the limit wipes the pad. The plaintext
     /// returned is the caller's to wipe.
@@ -2386,5 +2399,121 @@ mod review12 {
         let again = a_s.confirm().unwrap();
         assert_eq!(b_r.open(&again), Ok(vec![]));
         assert_eq!(b_r.open(&m1), Err(Refusal::Replayed));
+    }
+}
+
+#[cfg(test)]
+mod review13 {
+    //! The thirteenth review's tests (reports/ATTACK_REPORT_13.md, reports/attack13_tests.rs), kept.
+    use super::*;
+    fn stream(seed: u64, n: usize) -> Vec<u8> {
+        let mut x = seed; (0..n).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) as u8 }).collect()
+    }
+    fn pair(seed: u64, bytes: usize) -> ((SendPad, RecvPad), (SendPad, RecvPad)) {
+        let (mut a, mut b) = (pads(77, Role::A, stream(seed, bytes)).unwrap(), pads(77, Role::B, stream(seed, bytes)).unwrap());
+        let (ca, cb) = (a.0.confirm().unwrap(), b.0.confirm().unwrap());
+        assert_eq!(b.1.open(&ca), Ok(vec![])); assert_eq!(a.1.open(&cb), Ok(vec![]));
+        (a, b)
+    }
+    /// A round 1000 made by A under pad 77, every road of it watched by W; A and B cut and
+    /// confirm it. Returns A's and B's halves of pad 1000 and W's copy of A's halves.
+    fn watched_round(seed: u64) -> ((SendPad, RecvPad), (SendPad, RecvPad), (SendPad, RecvPad)) {
+        let ((mut a_s, a_r), (_b_s, mut b_r)) = pair(seed, 8192);
+        let p1 = stream(seed + 1, 4096);
+        let (sh1, st1) = a_s.split_round(&a_r, 1000, &p1, &[stream(seed + 2, 4096)]).unwrap();
+        let mut w = Joiner::new(1000, 2, 4096).unwrap();             // W reads both roads
+        for s in &sh1 { w.add(s.index, s).unwrap(); }
+        let w_p1 = w.take().unwrap();
+        let mut jb = Joiner::growth(1000, 2, 4096).unwrap();
+        for s in &sh1 { jb.add(s.index, s).unwrap(); }
+        let b_p1 = jb.take_stamped(&mut b_r, &st1).unwrap();
+        let (mut a1s, mut a1r) = pads(1000, Role::A, p1).unwrap();
+        let (mut b1s, mut b1r) = pads(1000, Role::B, b_p1).unwrap();
+        let (ca, cb) = (a1s.confirm().unwrap(), b1s.confirm().unwrap());
+        assert_eq!(b1r.open(&ca), Ok(vec![])); assert_eq!(a1r.open(&cb), Ok(vec![]));
+        let (mut ws, mut wr) = pads(1000, Role::A, w_p1).unwrap();
+        assert_eq!(ws.confirm().unwrap(), ca);                       // the bytes A sent
+        assert_eq!(wr.open(&cb), Ok(vec![]));                        // B's print, read on a road
+        ((a1s, a1r), (b1s, b1r), (ws, wr))
+    }
+
+    #[test]
+    fn review13_a_holder_of_the_stamping_pad_fills_every_road_of_a_later_round() {
+        let ((_a1s, _a1r), (mut b1s, mut b1r), (mut ws, wr)) = watched_round(4000);
+        let w_pad = stream(4010, 2048);
+        let (sh2, st2) = ws.split_round(&wr, 1002, &w_pad, &[stream(4011, 2048)]).unwrap();
+        let mut jb2 = Joiner::growth(1002, 2, 2048).unwrap();
+        for s in &sh2 { jb2.add(s.index, s).unwrap(); }               // W's shares, first on each road
+        let b_p2 = jb2.take_stamped(&mut b1r, &st2).unwrap();         // the stamp checks
+        assert_eq!(b_p2, w_pad);                                      // B holds the pad W drew
+        let (mut b2s, mut b2r) = pads(1002, Role::B, b_p2).unwrap();
+        let (mut m2s, mut m2r) = pads(1002, Role::A, w_pad).unwrap();
+        assert_eq!(b2r.open(&m2s.confirm().unwrap()), Ok(vec![]));
+        assert_eq!(m2r.open(&b2s.confirm().unwrap()), Ok(vec![]));
+        let to_a = b2s.seal(&b2r, b"for A only, under the round of 1002").unwrap();
+        assert_eq!(m2r.open(&to_a).unwrap(), b"for A only, under the round of 1002");
+        let _ = &mut b1s;
+    }
+
+    #[test]
+    fn review13_a_stamp_under_a_held_pad_tells_which_pad_a_round_made() {
+        let ((mut a1s, a1r), (_b1s, mut b1r), (ws, _wr)) = watched_round(5000);
+        let len = 2048;
+        let truth = stream(5010, len);
+        let (sh2, st2) = a1s.split_round(&a1r, 1002, &truth, &[stream(5011, len)]).unwrap();
+        let seen0 = sh2[0].bytes.clone();
+        let i = le(&st2[10..18]) as usize;
+        let slot = ws.keys[i * KEY..(i + 1) * KEY].to_vec();
+        let fits = |cand: &[u8]| -> bool {
+            let other: Vec<u8> = cand.iter().zip(&seen0).map(|(x, y)| x ^ y).collect();
+            let rb = round_bytes_of(1002, 2, len, [seen0.as_slice(), other.as_slice()].into_iter());
+            tag(&slot, &[&st2[..HEAD], &rb[..]].concat()) == st2[HEAD..]
+        };
+        let decoy = stream(5012, len);
+        assert!(fits(&truth));
+        assert!(!fits(&decoy));
+        let mut wrong = truth.clone(); wrong[1500] ^= 1;
+        assert!(!fits(&wrong));
+        let mut jb = Joiner::growth(1002, 2, len).unwrap(); for s in &sh2 { jb.add(s.index, s).unwrap(); }
+        assert_eq!(jb.take_stamped(&mut b1r, &st2), Ok(truth));
+    }
+
+    /// `seal` with an empty message closes a sending half that should close, and answers
+    /// `Closed` after a close, as every other call does: `may_send` is read first.
+    #[test]
+    fn review13_an_empty_seal_closes_and_answers_closed() {
+        let good = stream(6000, 4096);
+        let mut bad = good.clone(); bad[3000] ^= 1;
+        let (mut a, mut b) = (pads(78, Role::A, good).unwrap(), pads(78, Role::B, bad).unwrap());
+        let _ = a.0.confirm().unwrap();
+        assert_eq!(a.1.open(&b.0.confirm().unwrap()), Err(Refusal::Conflict));
+        assert_eq!(a.0.seal(&a.1, b""), Err(Refusal::Conflict));      // the next seal closes it
+        assert!(a.0.closed() && all_zero(&a.0.keys));
+        assert_eq!(a.0.seal(&a.1, b""), Err(Refusal::Closed));
+        assert_eq!(a.0.seal(&a.1, b"x"), Err(Refusal::Closed));
+        let ((mut c_s, mut c_r), (mut d_s, _)) = pair(6001, 4096);
+        let g = d_s.confirm().unwrap(); let n = g.len();
+        for k in 0..MAX_FAILS { let mut f = g.clone(); for (j, x) in (k + 1).to_le_bytes().iter().enumerate() { f[n - TAG + j] ^= x; } let _ = c_r.open(&f); }
+        assert_eq!(c_s.seal(&c_r, b""), Err(Refusal::Closed));          // its receiver closed by failures
+        assert!(c_s.closed() && all_zero(&c_s.keys));
+    }
+
+    #[test]
+    fn review13_a_stored_state_names_its_pad_and_not_its_peer() {
+        let with_p = pads(0, Role::A, stream(7000, 4096)).unwrap();
+        let mut p_end = pads(0, Role::B, stream(7000, 4096)).unwrap();
+        let (mut d_p_s, mut d_p_r) = with_p;
+        let cp = d_p_s.confirm().unwrap(); assert_eq!(p_end.1.open(&cp), Ok(vec![]));
+        assert_eq!(d_p_r.open(&p_end.0.confirm().unwrap()), Ok(vec![]));
+        let stored_for_p = (d_p_s.save(), d_p_r.save());
+        let (mut as_q_s, as_q_r) = (SendPad::load(&stored_for_p.0).unwrap(), RecvPad::load(&stored_for_p.1).unwrap());
+        let to_q = as_q_s.seal(&as_q_r, b"for Q: the meeting is at nine").unwrap();
+        assert_eq!(p_end.1.open(&to_q).unwrap(), b"for Q: the meeting is at nine");
+        let to_p = d_p_s.seal(&d_p_r, b"for P: the invoice is paid ok").unwrap();
+        assert_eq!(&to_q[..HEAD], &to_p[..HEAD]);
+        // the rule: the node stores each state under its peer, and after `load` checks the pad's
+        // name and direction against the pair it asked for; a pad of the same name with another
+        // peer passes that check, so the node's own record of the peer is what tells them apart
+        assert_eq!((as_q_s.pad_id(), as_q_s.dir()), (d_p_s.pad_id(), d_p_s.dir()));
     }
 }

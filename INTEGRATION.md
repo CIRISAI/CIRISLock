@@ -161,8 +161,8 @@ between them (FSD-009). It has no round, no clear and no pad, and it writes no r
 
 | Piece | Where | State |
 |---|---|---|
-| the lock's operations | this repository | reference, version 14; not hardened software |
-| the link's operations | this repository | reference, version 12; not hardened software |
+| the lock's operations | this repository | reference, version 15; not hardened software |
+| the link's operations | this repository | reference, version 13; not hardened software |
 | the traded secret in every transit session, and its stored slot | CIRISVerify | design locked (FSD-009); not built |
 | the frames of FSD-009, and no session without the link where a slot exists | CIRISEdge | not started |
 | the kernel's answers marked "not written" above | CIRISKernel | not started |

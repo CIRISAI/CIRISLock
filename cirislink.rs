@@ -1,4 +1,4 @@
-//! CIRISLink, reference, version 12. Standard library only. The second part of the reference.
+//! CIRISLink, reference, version 13. Standard library only. The second part of the reference.
 //!
 //! Version 1 was read blind and broken: its joiner took a share for any road from whoever
 //! handed it over, so one relay with the other roads cut off chose the value an end joined.
@@ -50,14 +50,17 @@
 //! that version 11 credited the transcript with what the session's keys do: a copier that
 //! reads the wire computes the transcript. Version 12 says a round's frames travel sealed and
 //! authenticated under the session's keys, and that against a copier constraint 9 rests on that
-//! session's cipher too. Every read so far was blind and
+//! session's cipher too. An eleventh blind read found no break and no fault, and that the page
+//! did not say an end gives up its half when it freezes, nor what a meeting does to a first
+//! round still pending. Version 13 says both. Every read so far was blind and
 //! made for this page; none has come from outside. Every attack the reference CAN refuse is a
 //! test below.
 //!
 //! `cirislock.rs` rests on no hard problem. THIS FILE DOES. Everything it derives rests on
 //! HMAC-SHA256 and on nothing else, under four assumptions: two about HMAC-SHA256 as a whole
 //! and two about SHA-256 beneath it. One claim rests on more: against a copier of one device's
-//! secret, a round's confirmation is kept from it by the cipher of the session it runs inside.
+//! secret, a round's confirmation is kept from it by the session it runs inside, by that
+//! session's exchange and by its cipher.
 //!   PRF: under a 32-byte key nobody else holds, its output cannot be told from a random
 //!     function's.
 //!   DUAL: under 32-byte keys the attacker knows or chooses as it goes, any number of them, its outputs on ONE message
@@ -109,7 +112,7 @@
 //!   a state's check = first 8 bytes of H(S, state)     S: thirty-two bytes of 08
 //! Under `v`, `mid` and `prk` the messages begin with different bytes, and two that share one
 //! differ in the next: 03 is followed by the kind, 11 by the role. Under `kx` and under
-//! `C` there is one message, and it is the secret input alone. No output of one line is the key
+//! `C` every message is a secret input alone, with no other byte in the call. No output of one line is the key
 //! of another unless it was derived to be. The transcript and the context, which an attacker
 //! may choose, enter under keys that an attacker without the secret does not hold. What an
 //! attacker on one road chooses is a change to a share: that enters as a change to the message
@@ -182,7 +185,10 @@
 //!     no first round under it or a lower one. An end freezes when the caller's time has passed
 //!     with nothing confirmed and finished under the value, measured from the later of its
 //!     making and the last thaw; that time is longer than an attempt may last. An end
-//!     whose stored state is proven or strong may say "kept" at once, keeping its half;
+//!     whose stored state is proven may say "kept" at once, keeping its half. An end that
+//!     freezes gives up any half it has open, and a half kept as bytes is carried across no
+//!     freeze. Two devices that hold a first round's secret for each other and then meet drop
+//!     it at both ends and trade, each recording the round's name as dropped;
 //!   - two devices that split first rounds for each other at once go on with the round split by
 //!     the device whose name sorts first: the other ends its own by the clear, then joins that
 //!     one. The same holds for later rounds, the other dropping its own when `void_round`
@@ -469,8 +475,8 @@ impl Secret {
     }
     /// The value of a FIRST round (`round_value`) between two devices that hold nothing for each
     /// other. It is a secret only once `proven()`: once an attempt under it has confirmed and been
-    /// finished. Under the caller's rules that is a session, since a later round's confirmation
-    /// runs inside one. Until then nothing says the far end holds the
+    /// finished: a session, or a round's confirmation run inside a session the two hold, with or
+    /// without the secret. Until then nothing says the far end holds the
     /// same value. It is TRIED first in every session with that device, because one lost proof
     /// leaves the far end proven and this end not, and the next session repairs that. It is
     /// never dropped or replaced by this end alone: the far end may have proven it. An end that
@@ -1801,7 +1807,9 @@ mod tests {
         // the round confirms at a only: a mixed, b did not
         run(&mut a, &mut b, true, b"", b"r1", [false, true, true]);
         let saved = b.save();
-        // a session: b moves to the mixed value and proves it, a finishes, b stops before saving
+        // a session: b moves to the mixed value and proves it, a finishes, b stops before saving.
+        // b's new proof left before its state was stored, AGAINST condition 6: this shows a
+        // broken rule that happens to be harmless, because one step is inside the margin of 4
         let (ka, _) = run(&mut a, &mut b, false, X, b"t1", NONE);
         assert!(ka.is_some());
         let mut b = Secret::load(&saved).unwrap();
@@ -2618,5 +2626,27 @@ mod tests {
             assert_eq!(run(&mut a, &mut b, false, X, &[b's', i], NONE), (None, None));
             assert_eq!(run(&mut b, &mut a, false, X, &[b'u', i], NONE), (None, None));
         }
+    }
+
+    /// The eleventh read (reports/LINK_REPORT_11.md), the machine's G1: an end that freezes gives
+    /// up any half it has open. In memory the borrow makes that so. A caller that keeps a half as
+    /// bytes and carries it across a freeze can finish it afterwards, into a state that is proven
+    /// and frozen, which `load` refuses: the next stop loses the secret.
+    #[test]
+    fn review11_a_half_kept_across_a_freeze_finishes_into_a_state_load_refuses() {
+        let v = round_value(&bytes(70), b"ctx");
+        let (mut x, mut y) = (Secret::from_round(v).unwrap(), Secret::from_round(v).unwrap());
+        store(&x); store(&y);
+        let fy: &[u8] = b"y offers, fresh."; let fx: &[u8] = b"x answers fresh.";
+        let (kx, _px) = { let (a, p) = x.answer(fy, fx, X, b"t").unwrap(); (keep(&a), p) };
+        let py = { let (_a, p) = y.offer(fy).unwrap().open(fx, X, b"t").unwrap(); p };
+        x.freeze().unwrap();
+        let frozen_state = x.save();
+        assert!(Secret::load(&frozen_state).unwrap().frozen());
+        let mut ax = again(&mut x, &kx);                              // the half, carried across the freeze
+        assert_eq!(ax.accept(&py), Ok(None));
+        assert!(ax.finish().unwrap().is_some());
+        assert!(x.proven() && x.frozen());
+        assert_eq!(Secret::load(&x.save()).err(), Some(Refusal::Malformed));
     }
 }

@@ -1,4 +1,4 @@
-//! CIRISLock, reference, version 14. Standard library only. No hash, no key exchange, no signature.
+//! CIRISLock, reference, version 15. Standard library only. No hash, no key exchange, no signature.
 //!
 //! Version 1 let a message choose where its authenticator key was read from (reports/ATTACK_REPORT_1.md).
 //! Version 2 fixed that and was broken again (reports/ATTACK_REPORT_2.md): its tag covered the ciphertext,
@@ -83,15 +83,20 @@
 //! so a weak pad someone else holds never heals. It found one fault, an empty `seal` that
 //! neither closed nor answered `Closed`. Version 14 says only contact heals a pad, `seal` reads
 //! `may_send` first, and `pad_id` and `dir` let a node check a loaded state against its pair.
-//! Every attack the reference CAN refuse is a test below. Five cannot be refused by any code
+//! A fourteenth review (reports/ATTACK_REPORT_14.md) found no break and no fault. It found that
+//! a pad's name and direction do not tell two peers' pads apart, and that a closed sender
+//! handed another pad's receiver answered `NotForThisPad`. Version 15 binds a stored state to
+//! its pair by the state's own check (`save_for`, `load_for`), and reads `closed` first.
+//! Every attack the reference CAN refuse is a test below. Some cannot be refused by any code
 //! here and are conditions instead: random strings that are not random; a state loaded from an
 //! older save; a stored state that someone else can read or write; storage that keeps what was
 //! wiped; and a pad over roads every one of which one party other than the two ends saw or
-//! filled, in its making or in any round behind it since a pad traded at contact.
+//! filled, in its making or in any round behind it, back to a pad traded at contact that it
+//! was grown from or combined with.
 //!
 //! Operations: `split`, `Joiner::{new, growth, add, take, take_stamped}`, `pads`,
-//! `SendPad::{confirm, seal, stamp, split_round, close, save, load, pad_id, dir}`,
-//! `RecvPad::{open, check, save, load, pad_id, dir}`.
+//! `SendPad::{confirm, seal, stamp, split_round, close, save, save_for, load, load_for, pad_id, dir}`,
+//! `RecvPad::{open, check, save, save_for, load, load_for, pad_id, dir}`.
 //! Everything is XOR, arithmetic modulo the prime 2^61 - 1, and, for the print alone,
 //! multiplication in the field of 2^128 elements.
 //! Random bytes are an INPUT: this file never makes any.
@@ -210,6 +215,8 @@
 //! the end's print closes the end (`Conflict`): the end takes nothing more, and the changer
 //! may see that it closed, and at which try. Every other answer an end gives (`Replayed`,
 //! `Malformed`, `NotForThisPad`) is fixed by the header and by counters the changer knows.
+//! (`pads` refuses a pad either half of whose print reduces to zero, `Unfit`: about one pad in
+//! 2^60. The argument takes the print as uniform, and that moves it by less than 2^-59.)
 //! Let n be the most tries one end is given: MAX_FAILS refused, the last of which closes it,
 //! one opened, and one more for each stop before a refusal or a close was stored. So
 //! n = MAX_FAILS + 1 + s, for s such stops at either end. Let c be the number of those stops
@@ -595,33 +602,42 @@ fn get<'a>(b: &'a [u8], at: &mut usize) -> Result<&'a [u8], Refusal> {
 /// it or not: the print is stored in the state, and such a writer can put a whole state of its
 /// own making, check and all, in its place. The check stays in the store and never
 /// travels, so the print's own argument, which is about what travels, is not touched by it.
-fn state_check(print: &[u8], body: &[u8]) -> [u8; TAG] {
+///   The check also covers the PAIR the state was stored for, where the caller names one
+/// (`save_for`, `load_for`): the pair's bytes and their length follow the state in what is
+/// checked, and are not stored. A state stored for one pair and loaded for another then fails
+/// the check as a damaged state does. With no pair named, nothing follows the state.
+fn state_check(print: &[u8], body: &[u8], pair: &[u8]) -> [u8; TAG] {
     let mut key = [0u8; KEY];
     key[..8].copy_from_slice(&print[..8]); key[16..24].copy_from_slice(&print[8..16]);
-    let t = tag(&key, body); wipe(&mut key); t
+    let t = if pair.is_empty() { tag(&key, body) } else {
+        let mut all = Vec::with_capacity(body.len() + pair.len() + 8);
+        all.extend_from_slice(body); all.extend_from_slice(pair); all.extend_from_slice(&(pair.len() as u64).to_le_bytes());
+        let t = tag(&key, &all); wipe(&mut all); t
+    };
+    wipe(&mut key); t
 }
 /// A print either half of which reduces to zero would key a check that is zero for every
 /// state, so a run of zeros or of ones over the stored print would pass. `pads` makes no such
 /// pad and `load` accepts no such state.
 fn check_key_ok(print: &[u8]) -> bool { (word61(&print[..8]) != 0) & (word61(&print[8..16]) != 0) }
 /// Finish a state: append its check.
-fn close_state(mut v: Vec<u8>, print: &[u8]) -> Vec<u8> { let c = state_check(print, &v); v.extend_from_slice(&c); v }
+fn close_state(mut v: Vec<u8>, print: &[u8], pair: &[u8]) -> Vec<u8> { let c = state_check(print, &v, pair); v.extend_from_slice(&c); v }
 /// Split a stored state into its fixed part of `fixed` bytes (which ends with the print), its
 /// key slots and its mask, copying nothing. Refuses a state whose check fails.
-fn open_state(b: &[u8], fixed: usize) -> Result<(&[u8], &[u8]), Refusal> {
+fn open_state<'a>(b: &'a [u8], fixed: usize, pair: &[u8]) -> Result<(&'a [u8], &'a [u8]), Refusal> {
     if b.len() < fixed + TAG { return Err(Refusal::Malformed); }
     let body = &b[..b.len() - TAG];
     let mut at = fixed;
     let keys = get(body, &mut at)?; let mask = get(body, &mut at)?;
     if at != body.len() { return Err(Refusal::Malformed); }
     if !check_key_ok(&b[fixed - TAG..fixed]) { return Err(Refusal::Damaged); }
-    if !same(&state_check(&b[fixed - TAG..fixed], body), &b[b.len() - TAG..]) { return Err(Refusal::Damaged); }
+    if !same(&state_check(&b[fixed - TAG..fixed], body, pair), &b[b.len() - TAG..]) { return Err(Refusal::Damaged); }
     Ok((keys, mask))
 }
 
 impl SendPad {
-    /// The pad's name and this half's direction. A stored state names its pad and not its peer:
-    /// after `load` the caller checks both against the pair it asked for.
+    /// The pad's name and this half's direction. A stored state names its pad and not its peer,
+    /// and two peers' pads may share both: `save_for` and `load_for` bind a state to its pair.
     pub fn pad_id(&self) -> u64 { self.pad_id }
     pub fn dir(&self) -> u8 { self.dir }
     pub fn messages_left(&self) -> u64 { (self.keys.len() / KEY) as u64 - self.next_i }
@@ -632,15 +648,23 @@ impl SendPad {
     /// a round's shares and stamp. Each of them spent a key slot. It must never load a state
     /// older than the newest it stored: that reuses pad, which is fatal, and this file cannot detect it. What this
     /// returns is the pad: it is the caller's to keep secret and to wipe.
-    pub fn save(&self) -> Vec<u8> {
+    pub fn save(&self) -> Vec<u8> { self.save_for(&[]) }
+    /// `save`, with the check bound to `pair`: the bytes by which this device knows the two
+    /// ends of the pad. A pad's name is unique only within a pair, so a node stores every state
+    /// this way and loads it with `load_for` under the same bytes: a record of another pair's
+    /// pad, handed back in this one's place, is then refused (`Damaged`). `pair` is this
+    /// device's own and never travels. An empty `pair` binds nothing.
+    pub fn save_for(&self, pair: &[u8]) -> Vec<u8> {
         let mut v = Vec::with_capacity(26 + TAG + 16 + self.keys.len() + self.mask.len() + TAG);
         v.extend_from_slice(&self.pad_id.to_le_bytes()); v.push(self.dir); v.push(self.confirm_sent as u8 | (self.closed as u8) << 1);
         v.extend_from_slice(&self.next_i.to_le_bytes()); v.extend_from_slice(&(self.next_mask as u64).to_le_bytes());
         v.extend_from_slice(&self.print); put(&mut v, &self.keys); put(&mut v, &self.mask);
-        close_state(v, &self.print)
+        close_state(v, &self.print, pair)
     }
-    pub fn load(b: &[u8]) -> Result<Self, Refusal> {
-        let (keys, mask) = open_state(b, 26 + TAG)?;
+    pub fn load(b: &[u8]) -> Result<Self, Refusal> { Self::load_for(b, &[]) }
+    /// `load`, for a state stored by `save_for` under the same `pair`.
+    pub fn load_for(b: &[u8], pair: &[u8]) -> Result<Self, Refusal> {
+        let (keys, mask) = open_state(b, 26 + TAG, pair)?;
         let next_i = le(&b[10..18]) as u64; let next_mask = usize::try_from(le(&b[18..26])).map_err(|_| Refusal::Malformed)?;
         if b[8] > 1 || b[9] > 3 || (keys.len() / KEY) as u64 > u32::MAX as u64 || next_i > (keys.len() / KEY) as u64 || !state_ok(keys, mask, next_i, next_mask, b[9] & 2 == 2) || ((b[9] & 1 == 1) && next_i == 0) {
             return Err(Refusal::Malformed);
@@ -690,8 +714,8 @@ impl SendPad {
     /// seal at all. A receiver that has closed, or that met a different print, ends this half
     /// too: it is closed and wiped here.
     fn may_send(&mut self, far: &RecvPad) -> Result<(), Refusal> {
-        if far.pad_id != self.pad_id || far.dir == self.dir || !same(&far.print, &self.print) { return Err(Refusal::NotForThisPad); }
         if self.closed { return Err(Refusal::Closed); }
+        if far.pad_id != self.pad_id || far.dir == self.dir || !same(&far.print, &self.print) { return Err(Refusal::NotForThisPad); }
         if far.poisoned { self.close(); return Err(Refusal::Conflict); }
         if far.fails >= MAX_FAILS { self.close(); return Err(Refusal::Closed); }
         if !self.confirm_sent || !far.confirmed { return Err(Refusal::Unconfirmed); }
@@ -763,17 +787,21 @@ impl RecvPad {
     /// after every failure. Loading an older state lets old
     /// messages open again and resets the failure budget. What this returns is the pad: it is
     /// the caller's to keep secret and to wipe.
-    pub fn save(&self) -> Vec<u8> {
+    pub fn save(&self) -> Vec<u8> { self.save_for(&[]) }
+    /// `save`, with the check bound to `pair`, as `SendPad::save_for`.
+    pub fn save_for(&self, pair: &[u8]) -> Vec<u8> {
         let mut v = Vec::with_capacity(30 + TAG + 16 + self.keys.len() + self.mask.len() + TAG);
         v.extend_from_slice(&self.pad_id.to_le_bytes()); v.push(self.dir);
         v.push(self.confirmed as u8 | (self.poisoned as u8) << 1);
         v.extend_from_slice(&self.next_i.to_le_bytes()); v.extend_from_slice(&(self.next_mask as u64).to_le_bytes());
         v.extend_from_slice(&self.fails.to_le_bytes());
         v.extend_from_slice(&self.print); put(&mut v, &self.keys); put(&mut v, &self.mask);
-        close_state(v, &self.print)
+        close_state(v, &self.print, pair)
     }
-    pub fn load(b: &[u8]) -> Result<Self, Refusal> {
-        let (keys, mask) = open_state(b, 30 + TAG)?;
+    pub fn load(b: &[u8]) -> Result<Self, Refusal> { Self::load_for(b, &[]) }
+    /// `load`, for a state stored by `save_for` under the same `pair`.
+    pub fn load_for(b: &[u8], pair: &[u8]) -> Result<Self, Refusal> {
+        let (keys, mask) = open_state(b, 30 + TAG, pair)?;
         let next_i = le(&b[10..18]) as u64; let next_mask = usize::try_from(le(&b[18..26])).map_err(|_| Refusal::Malformed)?;
         let fails = le(&b[26..30]) as u32;
         let dead = b[9] & 2 == 2 || fails >= MAX_FAILS;
@@ -907,7 +935,7 @@ mod tests {
     /// `fixed` is where the key slots begin: `S_FIXED` for a sender, `R_FIXED` for a receiver.
     fn reseal(st: &mut Vec<u8>, fixed: usize) {
         let n = st.len() - TAG;
-        let c = state_check(&st[fixed - TAG..fixed].to_vec(), &st[..n]);
+        let c = state_check(&st[fixed - TAG..fixed].to_vec(), &st[..n], &[]);
         st[n..].copy_from_slice(&c);
     }
     const S_FIXED: usize = 26 + TAG;
@@ -2181,7 +2209,7 @@ mod review9 {
         let cb2 = b.0.confirm().unwrap();
         assert_eq!(a.1.open(&cb2), Err(Refusal::Conflict));
     }
-    fn reseal6(st: &mut Vec<u8>, fixed: usize) { let n = st.len() - TAG; let c = state_check(&st[fixed - TAG..fixed].to_vec(), &st[..n]); st[n..].copy_from_slice(&c); }
+    fn reseal6(st: &mut Vec<u8>, fixed: usize) { let n = st.len() - TAG; let c = state_check(&st[fixed - TAG..fixed].to_vec(), &st[..n], &[]); st[n..].copy_from_slice(&c); }
     #[test]
     fn review9_a_reader_whose_key_counter_lags_still_opens_what_comes_next() {
         let ((mut a_s, a_r), (_, mut b_r)) = confirmed(77, Role::A, Role::B, 260, 8192);
@@ -2511,9 +2539,72 @@ mod review13 {
         assert_eq!(p_end.1.open(&to_q).unwrap(), b"for Q: the meeting is at nine");
         let to_p = d_p_s.seal(&d_p_r, b"for P: the invoice is paid ok").unwrap();
         assert_eq!(&to_q[..HEAD], &to_p[..HEAD]);
-        // the rule: the node stores each state under its peer, and after `load` checks the pad's
-        // name and direction against the pair it asked for; a pad of the same name with another
-        // peer passes that check, so the node's own record of the peer is what tells them apart
+        // a pad's name and direction are the same for both peers' pads, so neither tells them
+        // apart: `save_for` and `load_for` bind a state to its pair (`review14_...`)
         assert_eq!((as_q_s.pad_id(), as_q_s.dir()), (d_p_s.pad_id(), d_p_s.dir()));
+    }
+}
+
+#[cfg(test)]
+mod review14 {
+    //! The fourteenth review's tests (reports/ATTACK_REPORT_14.md, reports/attack14_tests.rs), kept.
+    use super::*;
+    fn stream(seed: u64, n: usize) -> Vec<u8> {
+        let mut x = seed; (0..n).map(|_| { x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (x >> 33) as u8 }).collect()
+    }
+    fn pair(id: u64, seed: u64, bytes: usize) -> ((SendPad, RecvPad), (SendPad, RecvPad)) {
+        let (mut a, mut b) = (pads(id, Role::A, stream(seed, bytes)).unwrap(), pads(id, Role::B, stream(seed, bytes)).unwrap());
+        let (ca, cb) = (a.0.confirm().unwrap(), b.0.confirm().unwrap());
+        assert_eq!(b.1.open(&ca), Ok(vec![])); assert_eq!(a.1.open(&cb), Ok(vec![]));
+        (a, b)
+    }
+    /// A device's first pads with two peers share a name and a direction, so neither tells a
+    /// stored state of one from a stored state of the other. A state stored with `save_for`
+    /// under its pair is refused by `load_for` under another pair, both halves, and loads under
+    /// its own. A state stored with no pair is refused where one is asked, and the other way.
+    #[test]
+    fn review14_a_state_stored_for_one_pair_is_refused_for_another() {
+        let ((dp_s, dp_r), _) = pair(0, 1, 4096);                  // this device with P, pad 0
+        let ((dq_s, dq_r), _) = pair(0, 2, 4096);                  // this device with Q, pad 0
+        assert_eq!((dp_s.pad_id(), dp_s.dir(), dp_r.pad_id(), dp_r.dir()), (dq_s.pad_id(), dq_s.dir(), dq_r.pad_id(), dq_r.dir()));
+        let (me_p, me_q): (&[u8], &[u8]) = (b"this device|P", b"this device|Q");
+        let (sp, rp) = (dp_s.save_for(me_p), dp_r.save_for(me_p));
+        // the store hands P's records back where Q's were asked for
+        assert_eq!(SendPad::load_for(&sp, me_q).err(), Some(Refusal::Damaged));
+        assert_eq!(RecvPad::load_for(&rp, me_q).err(), Some(Refusal::Damaged));
+        assert!(SendPad::load_for(&sp, me_p).is_ok() && RecvPad::load_for(&rp, me_p).is_ok());
+        // a bound state is no unbound one, and an unbound state is bound to no pair
+        assert_eq!(SendPad::load(&sp).err(), Some(Refusal::Damaged));
+        assert_eq!(RecvPad::load(&rp).err(), Some(Refusal::Damaged));
+        assert_eq!(SendPad::load_for(&dq_s.save(), me_q).err(), Some(Refusal::Damaged));
+        assert_eq!(RecvPad::load_for(&dq_r.save(), me_q).err(), Some(Refusal::Damaged));
+        // one pair's bytes are not another's with the cut moved
+        assert_eq!(SendPad::load_for(&dp_s.save_for(b"ab"), b"a").err(), Some(Refusal::Damaged));
+        // a state that carries on is the state that was saved
+        let again = SendPad::load_for(&sp, me_p).unwrap();
+        assert_eq!(again.save_for(me_p), sp);
+    }
+    /// Closing a pad ends its growth too. 65,536 forged packets close B's receiver: B stamps no
+    /// round, and takes none that A stamps, and A is not told.
+    #[test]
+    fn review14_closing_a_receiver_ends_growth_in_both_directions() {
+        let ((mut a_s, a_r), (mut b_s, mut b_r)) = pair(77, 3, 8192);
+        let g = a_s.seal(&a_r, b"hello").unwrap(); let n = g.len();
+        for k in 0..MAX_FAILS { let mut f = g.clone(); for (j, x) in (k + 1).to_le_bytes().iter().enumerate() { f[n - TAG + j] ^= x; } let _ = b_r.open(&f); }
+        assert_eq!(b_s.split_round(&b_r, 1001, &stream(4, 1056), &[stream(5, 1056)]).err(), Some(Refusal::Closed));
+        let (sh, st) = a_s.split_round(&a_r, 1000, &stream(6, 1056), &[stream(7, 1056)]).unwrap();
+        let mut jb = Joiner::growth(1000, 2, 1056).unwrap(); for x in &sh { jb.add(x.index, x).unwrap(); }
+        assert_eq!(jb.take_stamped(&mut b_r, &st), Err(Refusal::Closed));
+    }
+    /// A closed sender answers `Closed` to every later call, whatever receiver it is handed.
+    #[test]
+    fn review14_a_closed_sender_answers_closed_whatever_receiver_it_is_handed() {
+        let ((mut a_s, a_r), _) = pair(77, 8, 4096);
+        let ((_, other_r), _) = pair(78, 9, 4096);
+        assert_eq!(a_s.seal(&other_r, b"x"), Err(Refusal::NotForThisPad));   // open, and the wrong receiver
+        a_s.close();
+        assert_eq!(a_s.seal(&other_r, b"x"), Err(Refusal::Closed));
+        assert_eq!(a_s.seal(&a_r, b"x"), Err(Refusal::Closed));
+        assert_eq!(a_s.stamp(&other_r, b"public").err(), Some(Refusal::Closed));
     }
 }

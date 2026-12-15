@@ -69,6 +69,15 @@ Everything it derives rests on HMAC-SHA256 {{RFC2104}} {{RFC6234}}.
 Nothing it derives is information-theoretic. Only the split of a round
 is.
 
+The design does not replace post-quantum cryptography. It is meant to
+be used with it. The link adds a traded secret to the key of a session,
+beside whatever that session's own key exchange gives. Under the link's
+assumptions the session key then holds if either the traded secret or
+the exchange does (constraints 1 and 2 of {{link}}). The lock is for
+the narrower case of two ends that can keep its five conditions.
+Neither part does what public-key cryptography does for strangers: both
+need two devices that have met, or roads that no one party saw all of.
+
 The text of {{lock}} and {{link}} is the text of the design's two
 pages, `README.md` and `LINK.md` of the repository named above, at lock
 version 16 and link version 14. Names in code font that end in `.rs`,

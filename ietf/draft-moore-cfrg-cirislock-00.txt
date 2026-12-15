@@ -137,6 +137,16 @@ Internet-Draft                  CIRISLock                  December 2026
    [RFC6234].  Nothing it derives is information-theoretic.  Only the
    split of a round is.
 
+   The design does not replace post-quantum cryptography.  It is meant
+   to be used with it.  The link adds a traded secret to the key of a
+   session, beside whatever that session's own key exchange gives.
+   Under the link's assumptions the session key then holds if either the
+   traded secret or the exchange does (constraints 1 and 2 of
+   Section 3).  The lock is for the narrower case of two ends that can
+   keep its five conditions.  Neither part does what public-key
+   cryptography does for strangers: both need two devices that have met,
+   or roads that no one party saw all of.
+
    The text of Section 2 and Section 3 is the text of the design's two
    pages, README.md and LINK.md of the repository named above, at lock
    version 16 and link version 14.  Names in code font that end in .rs,
@@ -152,16 +162,6 @@ Internet-Draft                  CIRISLock                  December 2026
    The design has been read many times by reviewers given only the
    pages, the references and the models, and asked to break them.
    Several versions were broken, and each report is kept in the
-   repository beside the version that answered it.  Every such read was
-   commissioned for the design.  One reader from another maker declined
-   to attack and checked the pages against the code instead.  No attack
-   has yet come from outside.  This document is published so that the
-   next break can be found.
-
-
-
-
-
 
 
 
@@ -169,6 +169,12 @@ Moore                     Expires 17 June 2027                  [Page 3]
 
 Internet-Draft                  CIRISLock                  December 2026
 
+
+   repository beside the version that answered it.  Every such read was
+   commissioned for the design.  One reader from another maker declined
+   to attack and checked the pages against the code instead.  No attack
+   has yet come from outside.  This document is published so that the
+   next break can be found.
 
 1.2.  Conventions
 
@@ -213,18 +219,16 @@ Internet-Draft                  CIRISLock                  December 2026
    that never overlap, as a function of its length alone, and computes
    the pad's *print*
 
-   What it costs: the first 32 bytes, for the print
-
-   Operation: SendPad::confirm()
-
-
-
 
 
 Moore                     Expires 17 June 2027                  [Page 4]
 
 Internet-Draft                  CIRISLock                  December 2026
 
+
+   What it costs: the first 32 bytes, for the print
+
+   Operation: SendPad::confirm()
 
    What it does: sends the print, sealed; must be sent before anything
    else, and may be sent again
@@ -271,16 +275,14 @@ Internet-Draft                  CIRISLock                  December 2026
    with a check against accidents; load refuses a state whose check
    fails
 
-   What it costs: nothing
-
-
-
 
 
 Moore                     Expires 17 June 2027                  [Page 5]
 
 Internet-Draft                  CIRISLock                  December 2026
 
+
+   What it costs: nothing
 
    A *pad* is random bytes two parties both hold.  Each end has one
    sender and one receiver, of different types, so an end cannot seal
@@ -327,8 +329,6 @@ Internet-Draft                  CIRISLock                  December 2026
    share is held per place, taken only from the road of that place; the
    same share again changes nothing; no pad exists before the last
    share.
-
-
 
 
 

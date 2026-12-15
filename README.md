@@ -164,11 +164,18 @@ of the design that can be run. It is not hardened software and guards nothing ye
 
 ## What it is for
 
-Private, secure and safe coordination between people, with nobody in the middle, free and open
-source, and **with no quantum component**. Everything here is ordinary arithmetic on ordinary
-devices and ordinary networks. Schemes with the same guarantee have mostly been built around
-quantum links or key material shipped on hardware; this one is meant for a network of people's
-own devices.
+It is meant for private coordination between people's own devices, with nobody in the middle,
+free and open source. Everything here is ordinary arithmetic on ordinary devices and ordinary
+networks. It has no quantum component.
+
+**It does not replace post-quantum cryptography. It is meant to be used with it.** The link
+adds a secret two devices traded to the key of a session, beside whatever that session's own
+key exchange gives, post-quantum or not. Under the link's assumptions the session key then
+holds if either the traded secret or the exchange does (`LINK.md`, constraints 1 and 2). The
+lock is for the narrower case of two ends that can keep its five conditions, and it is paid for
+in pad, byte for byte. Neither part does what public-key cryptography does for strangers: both
+need two devices that have met, or roads that no one party saw all of. Neither signs anything a
+third party can check.
 
 It is one of three parts, each stated as one function and each published with its limits:
 
@@ -179,7 +186,9 @@ It is one of three parts, each stated as one function and each published with it
   proves which of the two sent it.
 
 The lock is not yet joined to the other two. What joining needs from the network is listed under
-"What must be true, and what the lock cannot check".
+"What must be true, and what the lock cannot check", and how the parts divide the work is in
+`INTEGRATION.md`. The whole design is also written as an Internet-Draft, built from this page
+and `LINK.md` (`ietf/`); it has not been submitted.
 
 A second part stands beside the lock: `LINK.md` and `cirislink.rs`. Two devices that have met
 carry a secret they traded in the keys of every later session between them. That rests on a
@@ -607,7 +616,7 @@ theorem. The hostile reviewer of version 1, for the forgery.
 
 Open an issue with the smallest input that shows it: a test that can be appended to `cirislock.rs`,
 or the sentence of this document that is false and why. Breaks are published here with their
-reports, as the first three were. Nothing in this repository guards anything.
+reports, as every one so far has been. Nothing in this repository guards anything.
 
 ## License and ethical use
 

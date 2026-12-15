@@ -1461,11 +1461,19 @@ a way for two devices that have not met to make one over several roads.
 Everything it derives rests on HMAC-SHA256 <span>[<a href="#RFC2104" class="cite xref">RFC2104</a>]</span> <span>[<a href="#RFC6234" class="cite xref">RFC6234</a>]</span>.
 Nothing it derives is information-theoretic. Only the split of a round
 is.<a href="#section-1-3" class="pilcrow">¶</a></p>
-<p id="section-1-4">The text of <a href="#lock" class="auto internal xref">Section 2</a> and <a href="#link" class="auto internal xref">Section 3</a> is the text of the design's two
+<p id="section-1-4">The design does not replace post-quantum cryptography. It is meant to
+be used with it. The link adds a traded secret to the key of a session,
+beside whatever that session's own key exchange gives. Under the link's
+assumptions the session key then holds if either the traded secret or
+the exchange does (constraints 1 and 2 of <a href="#link" class="auto internal xref">Section 3</a>). The lock is for
+the narrower case of two ends that can keep its five conditions.
+Neither part does what public-key cryptography does for strangers: both
+need two devices that have met, or roads that no one party saw all of.<a href="#section-1-4" class="pilcrow">¶</a></p>
+<p id="section-1-5">The text of <a href="#lock" class="auto internal xref">Section 2</a> and <a href="#link" class="auto internal xref">Section 3</a> is the text of the design's two
 pages, <code>README.md</code> and <code>LINK.md</code> of the repository named above, at lock
 version 16 and link version 14. Names in code font that end in <code>.rs</code>,
 <code>.lean</code> or <code>.md</code>, and the names of tests and theorems, are files and
-items of that repository.<a href="#section-1-4" class="pilcrow">¶</a></p>
+items of that repository.<a href="#section-1-5" class="pilcrow">¶</a></p>
 <div id="status">
 <section id="section-1.1">
         <h3 id="name-status-of-the-design">

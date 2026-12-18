@@ -4,8 +4,8 @@
 Nothing in this note has been run. The design of the first cut is locked:
 [`design/FSD-009_HARDENED_LINK.md`](design/FSD-009_HARDENED_LINK.md). It is built and released in CIRISVerify 24.1.0, and no transport calls it yet.*
 
-*The file in `design/` is CIRISVerify's FSD-009 as re-cut on 14 December 2026, the day it was
-locked, byte for byte: SHA-256 `11380209f1e753b40fde4d6f00ef1a9b12dc6602a195fc1f3fd529b41b575435`.
+*The file in `design/` is CIRISVerify's FSD-009 as merged in CIRISVerify at `804dbaf3`, re-cut
+after the blind reads of the code, byte for byte: SHA-256 `fc4e13df008814db67f2823a08c51dfbec9702f232f268c71d37f76bbc606ca0`.
 It is changed in CIRISVerify and copied here with its new digest. It is pinned to link version 10
 (`cirislink.rs` SHA-256 `88ef530eee83d589b4afb9d939de55a76a6d38655c3685d7ace5d2284b7a2b75`); the
 session part's code is the same as at link version 9.*
